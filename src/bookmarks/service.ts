@@ -19,6 +19,7 @@ export interface ServiceBookmark {
   summary: string | null;
   description: string | null;
   favicon: string | null;
+  imageUrl: string | null;
   archived: boolean;
   favourited: boolean;
   source: "api" | "web" | "cli" | "mobile" | "extension" | "singlefile" | "rss" | "import" | null;
@@ -69,8 +70,9 @@ interface BookmarkDbRow {
   tagging_status: string | null;
   created_at: number;
   modified_at: number | null;
-  description: string | null;
-  favicon: string | null;
+  description?: string | null;
+  favicon?: string | null;
+  image_url?: string | null;
 }
 
 function mapRow(row: BookmarkDbRow): ServiceBookmark {
@@ -91,6 +93,7 @@ function mapRow(row: BookmarkDbRow): ServiceBookmark {
     modifiedAt: row.modified_at === null ? null : new Date(row.modified_at),
     description: row.description ?? null,
     favicon: row.favicon ?? null,
+    imageUrl: row.image_url ?? null,
   };
 }
 
@@ -101,7 +104,7 @@ export async function createBookmark(
 ): Promise<CreateBookmarkResult> {
   const canonical = canonicalizeUrl(input.url);
   const existing = await db
-    .prepare("SELECT * FROM bookmarks WHERE user_id = ? AND canonical_url = ?")
+    .prepare("SELECT b.*, l.description, l.favicon, l.image_url FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id WHERE b.user_id = ? AND b.canonical_url = ?")
     .bind(input.userId, canonical)
     .first<BookmarkDbRow>();
   if (existing) {
@@ -125,8 +128,8 @@ export async function createBookmark(
       )
       .bind(id, input.userId, canonical, metaTitle, source, now, now),
     db
-      .prepare("INSERT INTO bookmark_links (id, url, title, description, favicon, crawled_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(id, canonical, metaTitle, meta.description, meta.favicon, now),
+      .prepare("INSERT INTO bookmark_links (id, url, title, description, favicon, image_url, crawled_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, canonical, metaTitle, meta.description, meta.favicon, meta.image, now),
     db
       .prepare(
         "INSERT INTO enrichment_jobs (id, bookmark_id, user_id, url_snapshot, status, attempt, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)",
@@ -147,7 +150,7 @@ export async function createBookmark(
     console.error(JSON.stringify({ event: "queue_send_failed", bookmarkId: id, jobId, error: String(err) }));
   }
 
-  const row = await db.prepare("SELECT * FROM bookmarks WHERE id = ?").bind(id).first<BookmarkDbRow>();
+  const row = await db.prepare("SELECT b.*, l.description, l.favicon, l.image_url FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id WHERE b.id = ?").bind(id).first<BookmarkDbRow>();
   if (!row) throw new Error("BOOKMARK_INSERT_FAILED");
   return { bookmark: mapRow(row), created: true };
 }
@@ -163,7 +166,7 @@ export async function getBookmarks(
   const cmp = asc ? ">" : "<";
   const order = asc ? "ASC" : "DESC";
 
-  const select = `SELECT b.*, l.description, l.favicon
+  const select = `SELECT b.*, l.description, l.favicon, l.image_url
     FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id`;
   const where = ["b.user_id = ?", "b.archived = ?"];
   const params: unknown[] = [userId, archivedInt];
@@ -282,7 +285,7 @@ export async function getBookmarksByIds(
   const placeholders = ids.map(() => "?").join(",");
   const rows = await db
     .prepare(
-      `SELECT b.*, l.description, l.favicon
+      `SELECT b.*, l.description, l.favicon, l.image_url
        FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id
        WHERE b.user_id = ? AND b.id IN (${placeholders})`,
     )

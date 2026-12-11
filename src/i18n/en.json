@@ -281,5 +281,11 @@
   "server.import.browserTooMany": "Too many bookmarks for one import",
   "server.import.browserEmpty": "Nothing was uploaded for this import",
   "server.import.jobNotFound": "Import task not found",
-  "server.import.jobRunning": "A running task can't be removed; wait for it to finish"
+  "server.import.jobRunning": "A running task can't be removed; wait for it to finish",
+  "account.tzDevice": "This device: {tz}",
+  "account.tzSaved": "Time zone set to {tz}",
+  "server.settings.badTimezone": "Unknown time zone: {tz}",
+  "mtn.previews": "Refresh page previews",
+  "job.kind.previews": "Refresh page previews",
+  "job.detail.previews": "{n} preview images found"
 }

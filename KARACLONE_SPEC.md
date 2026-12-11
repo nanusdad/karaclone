@@ -351,6 +351,13 @@ D1 必须对 `(user_id, canonical_url)` 建立唯一约束。
 - 处理：队列任务（`import_jobs.kind = 'browser'`）每次处理 5 条：写入书签 → 抓取元数据 → 用户所选对话模型打标签（未选择模型则不打标签）→ 语义索引；每批之后延迟 15 秒重新入队（约每分钟 20 次 LLM 调用，每 5 条书签 1 条队列消息，控制在 Queues 免费层每日 10,000 次操作内）。模型限流（429、Workers AI 容量或每日额度）时暂停并按 60 秒起倍增、最长 1 小时的延迟重试，不丢失进度。`import_items.status` 是逐条断点；完成后删除暂存行。
 - 失败语义：无效 URL 计为失败；元数据或标签失败不阻止书签导入（`crawl_status`/`tagging_status` 记为 failure）。
 
+### 9.7 客户端搜索与缩略图（规格 1.3 补充）
+
+- `bookmarks.searchBookmarks`：输入/输出同上游（`text`、`limit`、`cursor = {ver:1, offset}`、`sortOrder = relevance|asc|desc`、`searchMode`、`includeContent`）。只支持 `searchMode = fts`；其他模式返回 `BAD_REQUEST`（与上游未开启语义搜索时一致；`clientConfig.search.semanticSearchEnabled` 仍为 `false`，语义搜索仅限面板，见 §12.4）。
+- 关键词在 D1 中匹配标题、URL、简介、备注、AI 摘要和标签名，多个词为 AND；拉丁字母词按词首匹配。支持上游查询语法的子集：引号短语、`#标签`/`tag:`、`is:fav`、`is:archived`、`is:tagged`、`url:`、`after:`/`before:`（YYYY-MM-DD，UTC），前缀 `-`/`!` 取反；`and`/`or` 被忽略，不支持括号。相关度：标题 4、标签 3、简介/摘要 2、备注/URL 1，同分按时间新→旧。单次最多考虑 1,000 条候选。
+- 缩略图：抓取元数据时读取 `og:image`（及 `twitter:image`），以绝对 http(s) URL 存入 `bookmark_links.image_url`，作为 `content.imageUrl` 返回。只保存 URL，不下载图片（不使用资产存储）。从 Karakeep 导入时保留源书签的 `imageUrl`。
+- 维护任务“刷新网页预览”（`import_jobs.kind = 'previews'`）：为已有书签重新抓取页面，补齐预览图及空的简介/图标，不修改标题、标签和备注；每次 5 条，断点续跑。
+
 ## 10. 元数据抓取规格
 
 ### 10.1 抓取顺序
@@ -651,6 +658,8 @@ Queue 的 Free 24 小时保留期不可配置。创建 Queue 时不得传 retent
 - `tagStyle = lowercase-spaces`
 - `curatedTagIds = null`
 - `inferredTagLang = zh-CN`
+
+实现：表 `user_settings(user_id, settings, updated_at)`，`settings` 为 JSON，只保存与默认值不同的字段；`users.settings` 将其合并到默认值上（逐字段校验，无效值回退默认）。`users.updateSettings` 接受上游 `zUpdateUserSettingsSchema`（全部可选；空输入为 `BAD_REQUEST` “No settings provided”）。`timezone` 必须是运行时可识别的 IANA 时区，否则 `BAD_REQUEST`；保存用户给出的名称（仅大小写按 ICU 规范化，不替换为旧别名）。面板在“账户 → 偏好设置”中可修改时区，书签日期按该时区显示。
 
 ### 14.8 `reading_progress`
 

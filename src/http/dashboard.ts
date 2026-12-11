@@ -686,6 +686,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
               <button type="button" class="btn secondary" data-mtn="retag" data-i18n="mtn.retag"></button>
               <button type="button" class="btn secondary" data-mtn="translate" data-i18n="mtn.translate"></button>
               <button type="button" class="btn secondary" data-mtn="regenerate" data-i18n="mtn.regenerate"></button>
+              <button type="button" class="btn secondary" data-mtn="previews" data-i18n="mtn.previews"></button>
               <button type="button" class="btn secondary hidden" data-mtn="embed" data-i18n="mtn.embed" id="mtn-embed"></button>
             </div>
             <h3 style="font-size:13px;margin:20px 0 10px" data-i18n="jobs.title"></h3>
@@ -756,7 +757,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             <p class="p-desc" data-i18n="account.prefsDesc"></p>
             <div class="kv-row"><span class="k" data-i18n="account.clickAction"></span><span class="v" id="acc-click"></span></div>
             <div class="kv-row"><span class="k" data-i18n="account.archiveDisplay"></span><span class="v" id="acc-archive"></span></div>
-            <div class="kv-row"><span class="k" data-i18n="account.timezone"></span><span class="v" id="acc-tz"></span></div>
+            <div class="kv-row"><span class="k" data-i18n="account.timezone"></span><span class="v"><select class="lang-select" id="acc-tz" data-i18n-title="account.timezone" style="max-width:260px"></select></span></div>
             <div class="kv-row"><span class="k" data-i18n="lang.label"></span><span class="v"><select class="lang-select" aria-label="Language"></select></span></div>
             <div class="kv-row"><span class="k" data-i18n="account.backup"></span><span class="v"><span class="pill off" id="acc-backup" data-i18n="account.backupOff"></span></span></div>
           </div>
@@ -962,6 +963,37 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+  // The user's time zone (users.settings.timezone); null until loaded → the device's zone.
+  var userTz = null;
+  function deviceTz() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { return "UTC"; }
+  }
+  function tzOffset(tz) {
+    try {
+      var parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts(new Date());
+      for (var i = 0; i < parts.length; i++) if (parts[i].type === "timeZoneName") return parts[i].value.replace("GMT", "UTC");
+    } catch (e) { /* 旧浏览器 */ }
+    return "";
+  }
+  function tzLabel(tz) {
+    var off = tzOffset(tz);
+    return tz.replace(/_/g, " ") + (off && off !== tz ? " (" + (off === "UTC" ? "UTC+0" : off) + ")" : "");
+  }
+  function fillTzSelect(current) {
+    var sel = document.getElementById("acc-tz");
+    var zones = [];
+    try { zones = Intl.supportedValuesOf("timeZone").slice(); } catch (e) { /* 旧浏览器：只列当前和本机 */ }
+    if (zones.indexOf("UTC") === -1) zones.unshift("UTC");
+    var dev = deviceTz();
+    [current, dev].forEach(function (z) { if (z && zones.indexOf(z) === -1) zones.push(z); });
+    zones.sort();
+    var html = '<option value="' + esc(dev) + '">' + esc(tr("account.tzDevice", { tz: tzLabel(dev) })) + "</option>";
+    for (var i = 0; i < zones.length; i++) {
+      html += '<option value="' + esc(zones[i]) + '"' + (zones[i] === current ? " selected" : "") + ">" + esc(tzLabel(zones[i])) + "</option>";
+    }
+    sel.innerHTML = html;
+    if (current === dev) sel.selectedIndex = 0;
+  }
   function fmtDate(d) {
     if (!d) return "";
     var dt = d instanceof Date ? d : new Date(d);
@@ -972,7 +1004,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     if (diff < 3600 * 1000) return tr("time.minutesAgo", { n: Math.floor(diff / 60000) });
     if (diff < 24 * 3600 * 1000) return tr("time.hoursAgo", { n: Math.floor(diff / 3600000) });
     if (diff < 7 * 24 * 3600 * 1000) return tr("time.daysAgo", { n: Math.floor(diff / 86400000) });
-    return dt.toLocaleDateString(lang, { year: "numeric", month: "short", day: "numeric" });
+    var opts = { year: "numeric", month: "short", day: "numeric" };
+    if (userTz) opts.timeZone = userTz;
+    try { return dt.toLocaleDateString(lang, opts); }
+    catch (e) { return dt.toLocaleDateString(lang, { year: "numeric", month: "short", day: "numeric" }); }
   }
   function faviconUrl(url) {
     try { return "https://www.google.com/s2/favicons?domain=" + encodeURIComponent(new URL(url).hostname) + "&sz=32"; }
@@ -1797,7 +1832,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   var importJobs = [];
   var importPollTimer = null;
 
-  var KIND_KEYS = { import: "job.kind.import", fix: "job.kind.fix", retag: "job.kind.retag", translate: "job.kind.translate", embed: "job.kind.embed", regenerate: "job.kind.regenerate", browser: "job.kind.browser" };
+  var KIND_KEYS = { import: "job.kind.import", fix: "job.kind.fix", retag: "job.kind.retag", translate: "job.kind.translate", embed: "job.kind.embed", regenerate: "job.kind.regenerate", browser: "job.kind.browser", previews: "job.kind.previews" };
   function kindName(kind) { return tr(KIND_KEYS[kind] || "job.kind.unknown"); }
   function fmtJobStatus(job) {
     if (job.status === "pending") return tr("job.status.pending");
@@ -1813,6 +1848,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         ? '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="17" r="2"/>'
         : kind === "translate"
           ? '<path d="M4 5h10M9 3v2M6.5 5c0 4 3 7 7 8M13 13l-2 2M11 15l-3 3M8 12c-1.5-1-3-3-3.5-5"/>'
+        : kind === "previews"
+          ? '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/>'
         : kind === "browser"
           ? '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M7 6.8h.01M9.5 6.8h.01M12 12v5m0 0 2.2-2.2M12 17l-2.2-2.2"/>'
         : kind === "regenerate"
@@ -1837,7 +1874,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       var stateCls = j.status === "success" ? "ok" : j.status === "failed" ? "fail" : "run";
       var failSuffix = j.failed > 0 ? tr("job.detail.failedSuffix", { n: j.failed }) : "";
       var detail = j.status === "success"
-        ? (j.kind === "retag" ? tr("job.detail.retag", { n: j.imported }) : j.kind === "embed" ? tr("job.detail.embed", { n: j.imported }) : j.kind === "regenerate" ? tr("job.detail.regenerate", { n: j.imported }) + failSuffix : j.kind === "browser" ? tr("job.detail.browser", { imported: j.imported, skipped: j.skipped }) + failSuffix : j.kind === "translate" ? tr("job.detail.translate", { n: j.skipped }) + failSuffix : tr("job.detail.import", { imported: j.imported, skipped: j.skipped }) + failSuffix)
+        ? (j.kind === "retag" ? tr("job.detail.retag", { n: j.imported }) : j.kind === "embed" ? tr("job.detail.embed", { n: j.imported }) : j.kind === "regenerate" ? tr("job.detail.regenerate", { n: j.imported }) + failSuffix : j.kind === "browser" ? tr("job.detail.browser", { imported: j.imported, skipped: j.skipped }) + failSuffix : j.kind === "previews" ? tr("job.detail.previews", { n: j.imported }) + failSuffix : j.kind === "translate" ? tr("job.detail.translate", { n: j.skipped }) + failSuffix : tr("job.detail.import", { imported: j.imported, skipped: j.skipped }) + failSuffix)
         : j.status === "failed"
           ? (j.error || tr("job.detail.failed"))
           : tr("job.detail.progress", { done: j.imported + j.skipped + j.failed, total: j.total });
@@ -2310,12 +2347,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       document.getElementById("acc-id").textContent = user.id || "—";
       document.getElementById("acc-click").textContent = "";
       document.getElementById("acc-archive").textContent = "";
-      document.getElementById("acc-tz").textContent = "";
       try {
         var s = await trpc("users.settings", {}, "GET");
+        userTz = s.timezone || null;
+        fillTzSelect(s.timezone || deviceTz());
         document.getElementById("acc-click").textContent = niceValue("bookmarkClickAction", s.bookmarkClickAction);
         document.getElementById("acc-archive").textContent = niceValue("archiveDisplayBehaviour", s.archiveDisplayBehaviour);
-        document.getElementById("acc-tz").textContent = s.timezone || "—";
         var backup = document.getElementById("acc-backup");
         if (s.backupsEnabled) { backup.className = "pill on"; backup.textContent = tr("account.backupOn"); }
         else { backup.className = "pill off"; backup.textContent = tr("account.backupOff"); }
@@ -2324,6 +2361,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       /* 加载失败静默，下次进入重试 */
     }
   }
+
+  document.getElementById("acc-tz").addEventListener("change", async function () {
+    var sel = this;
+    var tz = sel.value;
+    var prev = userTz;
+    sel.disabled = true;
+    try {
+      await trpc("users.updateSettings", { timezone: tz });
+      userTz = tz;
+      toast(tr("account.tzSaved", { tz: tzLabel(tz) }));
+      loadBookmarks(false); // dates are rendered in the new zone
+    } catch (err) {
+      toast(err.message || tr("common.unknownError"), true);
+      fillTzSelect(prev || deviceTz());
+    } finally {
+      sel.disabled = false;
+    }
+  });
 
   // ---- 启动 ----
   async function loadApp() {
@@ -2334,6 +2389,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       document.getElementById("user-name").textContent = name || (user.email || "").split("@")[0] || tr("account.user");
       document.getElementById("user-mail").textContent = user.email || "";
       document.getElementById("nav-bm-count").textContent = "";
+      try {
+        var st = await trpc("users.settings", {}, "GET");
+        userTz = st.timezone || null;
+      } catch (e) { /* 时区不可用：用本机时区 */ }
       showApp();
       await loadSemanticStatus();
       switchView("bookmarks");

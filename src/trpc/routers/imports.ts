@@ -38,7 +38,7 @@ const zImportJobSchema = z.object({
   id: z.string(),
   sourceUrl: z.string(),
   email: z.string(),
-  kind: z.enum(["import", "fix", "retag", "translate", "embed", "regenerate", "browser"]),
+  kind: z.enum(["import", "fix", "retag", "translate", "embed", "regenerate", "browser", "previews"]),
   status: z.enum(["pending", "running", "success", "failed"]),
   total: z.number(),
   imported: z.number(),
@@ -67,6 +67,7 @@ interface SourceBookmark {
   crawlStatus: string | null;
   taggingStatus: string | null;
   tags: SourceTag[];
+  imageUrl?: string | null;
 }
 
 function serializeSuperjson(input: unknown): { json: unknown; meta: { values: Record<string, string[]> } } {
@@ -205,9 +206,10 @@ export async function fetchAllBookmarks(
       )) as { bookmarks?: SourceBookmark[]; nextCursor?: unknown };
       const bookmarks = data.bookmarks ?? [];
       for (const bm of bookmarks) {
-        const content = (bm as unknown as { content?: { url?: string } }).content;
+        const content = (bm as unknown as { content?: { url?: string; imageUrl?: string | null } }).content;
         const url = content?.url || bm.url;
-        if (url) all.set(url, { ...bm, url });
+        const imageUrl = typeof content?.imageUrl === "string" && /^https?:\/\//i.test(content.imageUrl) && content.imageUrl.length <= 2048 ? content.imageUrl : null;
+        if (url) all.set(url, { ...bm, url, imageUrl });
       }
       if (!data.nextCursor || bookmarks.length < PAGE_SIZE) break;
       cursor = data.nextCursor;
@@ -311,8 +313,8 @@ export async function runImportJob(
         now,
       ),
       db.prepare(
-        "INSERT INTO bookmark_links (id, url, title, description, favicon, crawled_at) VALUES (?, ?, ?, NULL, NULL, ?)",
-      ).bind(id, canonical, bm.title ?? null, createdAt),
+        "INSERT INTO bookmark_links (id, url, title, description, favicon, image_url, crawled_at) VALUES (?, ?, ?, NULL, NULL, ?, ?)",
+      ).bind(id, canonical, bm.title ?? null, bm.imageUrl ?? null, createdAt),
     ];
 
     // 标签：查已有或新建，再关联
@@ -392,7 +394,7 @@ function mapJobRow(row: {
     id: row.id,
     sourceUrl: row.source_url,
     email: row.email,
-    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed" | "regenerate" | "browser",
+    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed" | "regenerate" | "browser" | "previews",
     status: row.status as "pending" | "running" | "success" | "failed",
     total: row.total,
     imported: row.imported,
@@ -597,7 +599,7 @@ export const importsRouter = router({
     }),
 
   startMaintenanceJob: protectedProcedure
-    .input(z.object({ kind: z.enum(["retag", "translate", "embed", "regenerate"]) }))
+    .input(z.object({ kind: z.enum(["retag", "translate", "embed", "regenerate", "previews"]) }))
     .output(zImportJobSchema)
     .mutation(async ({ input, ctx }) => {
       if (input.kind === "embed" && !isSemanticSearchAvailable(ctx.env)) {

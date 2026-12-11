@@ -57,6 +57,8 @@ The usual pattern for tRPC tests: seed a user plus an `api_keys` row (with `sha2
 - **Processing:** the `browser` job handles 5 items per queue run, then re-enqueues itself with `delaySeconds: 15`. If the model is rate-limited (`isRateLimitError`), it pauses with a doubling delay instead of failing items.
 - **Mapping:** folders become `human` tags, and `ADD_DATE` becomes `created_at`.
 
+**Client search and thumbnails (spec §9.7)**: `bookmarks.searchBookmarks` (`src/search/app-search.ts`) is keyword-only over D1, with a subset of Karakeep's query language (`#tag`, `is:fav`, `url:`, `after:`…). Semantic modes are refused, as upstream does when semantic search is off. Thumbnails are `og:image` URLs stored in `bookmark_links.image_url` and sent as `content.imageUrl`; images are not downloaded. The `previews` maintenance job backfills them.
+
 **Semantic search (`src/search/`, spec §12.4)**: dashboard only. The `semanticSearch` router is KaraClone-only, and the official clients keep `semanticSearchEnabled: false`.
 - **Embeddings and index:** text is embedded with Workers AI `@cf/baai/bge-m3` (1024 dimensions) into a Vectorize index. Vector ids are bookmark ids, with `metadata.userId` used as a filter.
 - **Tracking:** D1's `bookmark_embeddings` records what is indexed, with a hash of model plus text, so the index can be rebuilt from D1. Search results are re-read from D1, so stale vectors are harmless. Vectorize is eventually consistent: new vectors become queryable 1–4 minutes after upsert (measured on the test instance).
@@ -80,6 +82,8 @@ The usual pattern for tRPC tests: seed a user plus an `api_keys` row (with `sha2
 3. Add it to the dashboard's `PROVIDER_META`, and add an `ai.provider.<id>` string to each locale.
 
 **LLM config**: per-user provider configs. API keys are encrypted at rest with `src/auth/secret-box.ts`, using the `LLM_CONFIG_KEY` secret. `AI_MODEL` in `wrangler.jsonc` is locked; do not change it.
+
+**User settings**: `users.settings` / `users.updateSettings` keep only the user's overrides, as JSON in `user_settings`, merged over the defaults in `src/trpc/routers/users.ts`. A new upstream setting therefore needs no migration. The time zone is validated with `Intl`; the user's name is stored as given, because ICU maps some current names to old aliases (Asia/Kolkata → Asia/Calcutta). The dashboard renders dates in that zone (`userTz`).
 
 **Dashboard (`src/http/dashboard.ts`)**: a single large inline HTML/CSS/JS string with no build step and no dependencies. It has its own small tRPC client (superjson handles only `Date`) and stores the API key in `localStorage`. Because the page is a TS template literal, the client JS must not contain `${` (unless it's meant as a TS interpolation) and backslash escapes need to be doubled.
 

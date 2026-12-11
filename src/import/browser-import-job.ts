@@ -132,11 +132,11 @@ async function enrichItem(env: Env, db: D1Database, jobId: string, seq: number, 
     return;
   }
   const meta = await fetchPageMeta(bm.canonical_url, { fetchImpl });
-  const gotMeta = !!(meta.title || meta.description || meta.favicon);
+  const gotMeta = !!(meta.title || meta.description || meta.favicon || meta.image);
   await db.batch([
     db
-      .prepare("UPDATE bookmark_links SET title = COALESCE(title, ?), description = ?, favicon = ?, crawled_at = ? WHERE id = ?")
-      .bind(meta.title, meta.description, meta.favicon, Date.now(), bookmarkId),
+      .prepare("UPDATE bookmark_links SET title = COALESCE(title, ?), description = ?, favicon = ?, image_url = ?, crawled_at = ? WHERE id = ?")
+      .bind(meta.title, meta.description, meta.favicon, meta.image, Date.now(), bookmarkId),
     db
       .prepare("UPDATE bookmarks SET title = COALESCE(title, ?), crawl_status = ? WHERE id = ?")
       .bind(meta.title, gotMeta ? "success" : "failure", bookmarkId),
