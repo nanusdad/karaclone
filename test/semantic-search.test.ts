@@ -10,6 +10,7 @@ import {
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
   bookmarkEmbeddingText,
+  filterRelevant,
   indexBookmarkQuietly,
   loadIndexDocs,
   syncEmbeddings,
@@ -130,6 +131,29 @@ describe("bookmarkEmbeddingText", () => {
   });
 });
 
+describe("filterRelevant", () => {
+  // Real bge-m3 scores measured on two bookmarks: a burger bun recipe and Genially.
+  const scores = (bun: number, genially: number) => [
+    { id: "bun", score: bun },
+    { id: "genially", score: genially },
+  ];
+  const ids = (m: { id: string }[]) => m.map((x) => x.id);
+  it("keeps only the clearly relevant matches", () => {
+    expect(ids(filterRelevant(scores(0.495, 0.337)))).toEqual(["bun"]); // "bun"
+    expect(ids(filterRelevant(scores(0.525, 0.44)))).toEqual(["bun"]); // "cooking"
+    expect(ids(filterRelevant(scores(0.345, 0.669)))).toEqual(["genially"]); // "interactive learning"
+    expect(ids(filterRelevant(scores(0.423, 0.289)))).toEqual(["bun"]); // "面包"
+  });
+  it("returns nothing for unrelated queries", () => {
+    expect(filterRelevant(scores(0.334, 0.357))).toEqual([]); // "car repair"
+    expect(filterRelevant(scores(0.329, 0.362))).toEqual([]); // "xyz"
+    expect(filterRelevant([])).toEqual([]);
+  });
+  it("keeps several matches that are close to the best one", () => {
+    expect(ids(filterRelevant([{ id: "a", score: 0.6 }, { id: "b", score: 0.55 }, { id: "c", score: 0.45 }]))).toEqual(["a", "b"]);
+  });
+});
+
 describe("syncEmbeddings", () => {
   it("embeds new bookmarks, skips unchanged ones, re-embeds edited ones", async () => {
     const { env: e, aiCalls, vectorize } = semanticEnv();
@@ -188,10 +212,31 @@ describe("semanticSearch router", () => {
     await indexBookmarkQuietly(e, env.DB, "bob_bread");
 
     const c = await caller(e, alice.apiKey);
-    const { results } = await c.semanticSearch.query({ text: "how to bake bread" });
-    expect(results.map((r) => r.bookmark.id)).toEqual(["alice_bread", "alice_rust"]);
-    expect(results[0]!.score).toBeGreaterThan(results[1]!.score);
+    const { results } = await c.semanticSearch.query({ text: "how to bake bread at home" });
+    expect(results.map((r) => r.bookmark.id)).toEqual(["alice_bread"]); // the unrelated one is cut off
+    expect(results[0]!.score).toBeGreaterThan(0.4);
     expect(results[0]!.bookmark.content).toMatchObject({ type: "link", url: "https://example.com/alice_bread" });
+  });
+
+  it("keyword matches are included even before the bookmark is indexed, and only the user's own", async () => {
+    const { env: e } = semanticEnv();
+    const carol = await seedUser("carol");
+    const dave = await seedUser("dave");
+    await seedBookmark(carol.userId, "carol_bun", "Burger bun recipe", { tags: ["烘焙"] });
+    await seedBookmark(carol.userId, "carol_other", "Interactive courses");
+    await seedBookmark(dave.userId, "dave_bun", "Bun maintenance guide");
+    // nothing indexed: only the keyword search can find these
+    const c = await caller(e, carol.apiKey);
+    expect((await c.semanticSearch.query({ text: "BUN" })).results.map((r) => r.bookmark.id)).toEqual(["carol_bun"]);
+    expect((await c.semanticSearch.query({ text: "BUN" })).results[0]!.score).toBeNull();
+    expect((await c.semanticSearch.query({ text: "烘焙" })).results.map((r) => r.bookmark.id)).toEqual(["carol_bun"]);
+    // LIKE wildcards in the query are literal
+    // matches must start at a word boundary for Latin text: "urger" is inside "Burger"
+    expect((await c.semanticSearch.query({ text: "urger" })).results).toEqual([]);
+    expect((await c.semanticSearch.query({ text: "recipe" })).results.map((r) => r.bookmark.id)).toEqual(["carol_bun"]);
+    // (as wildcards, "b%n" and "b_n" would match "bun")
+    expect((await c.semanticSearch.query({ text: "b%n" })).results).toEqual([]);
+    expect((await c.semanticSearch.query({ text: "b_n" })).results).toEqual([]);
   });
 
   it("drops index entries whose bookmark was deleted", async () => {

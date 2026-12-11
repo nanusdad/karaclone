@@ -54,6 +54,7 @@ The usual pattern for tRPC tests: seed a user plus an `api_keys` row (with `sha2
 **Semantic search (`src/search/`, spec §12.4)**: dashboard only. The `semanticSearch` router is KaraClone-only, and the official clients keep `semanticSearchEnabled: false`.
 - **Embeddings and index:** text is embedded with Workers AI `@cf/baai/bge-m3` (1024 dimensions) into a Vectorize index. Vector ids are bookmark ids, with `metadata.userId` used as a filter.
 - **Tracking:** D1's `bookmark_embeddings` records what is indexed, with a hash of model plus text, so the index can be rebuilt from D1. Search results are re-read from D1, so stale vectors are harmless. Vectorize is eventually consistent: new vectors become queryable 1–4 minutes after upsert (measured on the test instance).
+- **Query:** vector matches are cut off below `MIN_SCORE` (0.40) or more than `RELATIVE_GAP` (0.08) under the best match. Without the cutoff, every search lists every bookmark, because Vectorize always returns the topK. The thresholds come from real bge-m3 scores: relevant 0.42–0.67, unrelated 0.23–0.44. A D1 `LIKE` keyword match on title, URL, description, note, summary and tags is merged in after the vector matches, so exact words always match and new bookmarks are found before their vectors are queryable.
 - **Writes:**
   - The enrichment consumer indexes each bookmark best-effort after tagging.
   - Delete removes the vector.

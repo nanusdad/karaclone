@@ -4,7 +4,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../base.js";
 import { zBookmarkSchema } from "../../contracts/bookmarks.js";
 import { getBookmarksByIds } from "../../bookmarks/service.js";
-import { EMBEDDING_MODEL, isSemanticSearchAvailable, semanticQuery } from "../../search/semantic.js";
+import { EMBEDDING_MODEL, filterRelevant, isSemanticSearchAvailable, keywordQuery, semanticQuery } from "../../search/semantic.js";
 import { LocalizedError } from "../../i18n/server.js";
 import { toContractBookmark } from "./bookmarks.js";
 
@@ -39,15 +39,24 @@ export const semanticSearchRouter = router({
         limit: z.number().int().min(1).max(50).default(20),
       }),
     )
-    .output(z.object({ results: z.array(z.object({ bookmark: zBookmarkSchema, score: z.number() })) }))
+    // score: similarity of the vector match; null for a keyword-only match.
+    .output(z.object({ results: z.array(z.object({ bookmark: zBookmarkSchema, score: z.number().nullable() })) }))
     .query(async ({ input, ctx }) => {
       if (!isSemanticSearchAvailable(ctx.env)) throw new LocalizedError("server.search.unavailable");
-      const matches = await semanticQuery(ctx.env, ctx.user.id, input.text, input.limit);
+      const [matches, keywordIds] = await Promise.all([
+        semanticQuery(ctx.env, ctx.user.id, input.text, input.limit),
+        keywordQuery(ctx.env.DB, ctx.user.id, input.text, input.limit),
+      ]);
+      // Relevant vector matches first (best first), then keyword-only matches.
+      const relevant = filterRelevant(matches);
       const scoreById = new Map(matches.map((m) => [m.id, m.score]));
+      const keywordOnly = keywordIds.filter((id) => !relevant.some((m) => m.id === id));
+      keywordOnly.sort((a, b) => (scoreById.get(b) ?? -1) - (scoreById.get(a) ?? -1));
+      const ids = [...relevant.map((m) => m.id), ...keywordOnly].slice(0, input.limit);
       // D1 decides what exists: index entries for deleted bookmarks are dropped here.
-      const bookmarks = await getBookmarksByIds(ctx.env.DB, ctx.user.id, matches.map((m) => m.id));
+      const bookmarks = await getBookmarksByIds(ctx.env.DB, ctx.user.id, ids);
       return {
-        results: bookmarks.map((bm) => ({ bookmark: toContractBookmark(bm), score: scoreById.get(bm.id) ?? 0 })),
+        results: bookmarks.map((bm) => ({ bookmark: toContractBookmark(bm), score: scoreById.get(bm.id) ?? null })),
       };
     }),
 });
