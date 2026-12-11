@@ -59,6 +59,8 @@ The usual pattern for tRPC tests: seed a user plus an `api_keys` row (with `sha2
 
 **Client search and thumbnails (spec §9.7)**: `bookmarks.searchBookmarks` (`src/search/app-search.ts`) is keyword-only over D1, with a subset of Karakeep's query language (`#tag`, `is:fav`, `url:`, `after:`…). Semantic modes are refused, as upstream does when semantic search is off. Thumbnails are `og:image` URLs stored in `bookmark_links.image_url` and sent as `content.imageUrl`; images are not downloaded. The `previews` maintenance job backfills them.
 
+**Intranet links (`src/url/intranet.ts`)**: localhost, private IPs and LAN host names can't be reached from the Worker. They are never fetched (create, browser import, previews job, import fix) and get the human tag `intranet` via `intranetTagStatements`.
+
 **Semantic search (`src/search/`, spec §12.4)**: dashboard only. The `semanticSearch` router is KaraClone-only, and the official clients keep `semanticSearchEnabled: false`.
 - **Embeddings and index:** text is embedded with Workers AI `@cf/baai/bge-m3` (1024 dimensions) into a Vectorize index. Vector ids are bookmark ids, with `metadata.userId` used as a filter.
 - **Tracking:** D1's `bookmark_embeddings` records what is indexed, with a hash of model plus text, so the index can be rebuilt from D1. Search results are re-read from D1, so stale vectors are harmless. Vectorize is eventually consistent: new vectors become queryable 1–4 minutes after upsert (measured on the test instance).

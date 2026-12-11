@@ -1,6 +1,7 @@
 import { canonicalizeUrl } from "../url/canonicalize.js";
 import { parseQueueMessage } from "../queue/contracts.js";
-import { fetchPageMeta } from "./page-meta.js";
+import { fetchPageMeta, type PageMeta } from "./page-meta.js";
+import { intranetTagStatements, isIntranetUrl } from "../url/intranet.js";
 
 export interface CreateBookmarkInput {
   userId: string;
@@ -117,9 +118,15 @@ export async function createBookmark(
   const title = input.title ?? null;
   const source = input.source ?? null;
 
-  // 抓取网页简介（失败不阻塞创建）
-  const meta = await fetchPageMeta(canonical, { fetchImpl: input.fetchImpl });
+  // 抓取网页简介（失败不阻塞创建）。内网链接 Worker 无法访问：不抓取，打 "intranet" 标签。
+  const intranet = isIntranetUrl(canonical);
+  const meta: PageMeta = intranet
+    ? { title: null, description: null, favicon: null, image: null }
+    : await fetchPageMeta(canonical, { fetchImpl: input.fetchImpl });
   const metaTitle = title ?? meta.title;
+  // The response keeps crawlStatus "pending" (spec §9.1 locked response); the enrichment job
+  // settles it from crawled_at, which is only set when the page could be read.
+  const crawledAt = meta.title || meta.description || meta.favicon || meta.image ? now : null;
 
   await db.batch([
     db
@@ -129,12 +136,13 @@ export async function createBookmark(
       .bind(id, input.userId, canonical, metaTitle, source, now, now),
     db
       .prepare("INSERT INTO bookmark_links (id, url, title, description, favicon, image_url, crawled_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, canonical, metaTitle, meta.description, meta.favicon, meta.image, now),
+      .bind(id, canonical, metaTitle, meta.description, meta.favicon, meta.image, crawledAt),
     db
       .prepare(
         "INSERT INTO enrichment_jobs (id, bookmark_id, user_id, url_snapshot, status, attempt, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)",
       )
       .bind(jobId, id, input.userId, canonical, now, now),
+    ...(intranet ? intranetTagStatements(db, input.userId, id, now) : []),
   ]);
 
   const payload = parseQueueMessage({

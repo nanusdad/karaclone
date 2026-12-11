@@ -15,6 +15,7 @@ import { canonicalizeUrl } from "../url/canonicalize.js";
 import { fetchPageMeta } from "../bookmarks/page-meta.js";
 import { enrichBookmark } from "../queue/consumer.js";
 import { indexBookmarkQuietly } from "../search/semantic.js";
+import { intranetTagStatements, isIntranetUrl } from "../url/intranet.js";
 
 export const BROWSER_IMPORT_PER_RUN = 5;
 export const BROWSER_IMPORT_PACE_SECONDS = 15;
@@ -118,6 +119,7 @@ async function saveItem(db: D1Database, jobId: string, userId: string, item: Ite
       .prepare("INSERT INTO bookmark_links (id, url, title, description, favicon, crawled_at) VALUES (?, ?, ?, NULL, NULL, NULL)")
       .bind(id, canonical, title),
     ...tagIds.map((t) => attachHuman(db, id, t, now)),
+    ...(isIntranetUrl(canonical) ? intranetTagStatements(db, userId, id, now) : []),
     setItem(db, jobId, item.seq, "saved", id, null),
   ]);
   return id;
@@ -131,7 +133,10 @@ async function enrichItem(env: Env, db: D1Database, jobId: string, seq: number, 
     await setItem(db, jobId, seq, "done", null, null).run();
     return;
   }
-  const meta = await fetchPageMeta(bm.canonical_url, { fetchImpl });
+  // intranet links can't be reached from the Worker: don't wait for a timeout
+  const meta = isIntranetUrl(bm.canonical_url)
+    ? { title: null, description: null, favicon: null, image: null }
+    : await fetchPageMeta(bm.canonical_url, { fetchImpl });
   const gotMeta = !!(meta.title || meta.description || meta.favicon || meta.image);
   await db.batch([
     db

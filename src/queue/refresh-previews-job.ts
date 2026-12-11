@@ -6,8 +6,12 @@
 // - PREVIEWS_PER_RUN bookmarks per queue invocation (one page fetch each, 5 s timeout),
 //   then the same message is re-enqueued. import_jobs.processed is the checkpoint
 //   (bookmarks in created_at, id order), so continuations and retries resume there.
-// - Progress: total = bookmarks, imported = got a preview image, failed = page unreachable.
+// - Intranet links (localhost, private IPs, LAN names) are not fetched; they get the
+//   "intranet" tag instead, which also tags bookmarks saved before that rule existed.
+// - Progress: total = bookmarks, imported = got a preview image, failed = page unreachable
+//   (intranet links are neither).
 import { fetchPageMeta } from "../bookmarks/page-meta.js";
+import { intranetTagStatements, isIntranetUrl } from "../url/intranet.js";
 
 export const PREVIEWS_PER_RUN = 5;
 
@@ -33,6 +37,14 @@ export async function runRefreshPreviewsJob(
 
   let { processed, imported, failed } = job;
   for (const bm of page.results ?? []) {
+    if (isIntranetUrl(bm.canonical_url)) {
+      processed++;
+      await db.batch([
+        ...intranetTagStatements(db, userId, bm.id),
+        db.prepare("UPDATE import_jobs SET processed = ?, updated_at = ? WHERE id = ?").bind(processed, Date.now(), jobId),
+      ]);
+      continue;
+    }
     const meta = await fetchPageMeta(bm.canonical_url, { fetchImpl: opts.fetchImpl });
     const reached = !!(meta.title || meta.description || meta.favicon || meta.image);
     if (meta.image) imported++;

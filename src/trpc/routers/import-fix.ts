@@ -1,6 +1,7 @@
 // 修复导入数据：补标题（源 content.title + fetchPageMeta 兜底）+ 标签翻译中文。
 // 由 queue consumer 调用；进度写入 import_jobs（kind='fix'）。
 import { z } from "zod";
+import { isIntranetUrl } from "../../url/intranet.js";
 import { canonicalizeUrl } from "../../url/canonicalize.js";
 import { isRemoteProvider, loadProviderConnection } from "../../ai/providers.js";
 import { LocalizedError, storeMessage } from "../../i18n/server.js";
@@ -208,7 +209,7 @@ export async function runFixJob(
     const results = await Promise.allSettled(
       batch.map(async (row) => {
         let title = sourceTitles.get(row.canonical_url) ?? null;
-        if (!title) {
+        if (!title && !isIntranetUrl(row.canonical_url)) {
           const meta = await fetchPageMeta(row.canonical_url, { fetchImpl });
           title = meta.title?.trim() || null;
         }
