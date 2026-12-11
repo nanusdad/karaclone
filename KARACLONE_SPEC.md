@@ -357,6 +357,8 @@ D1 必须对 `(user_id, canonical_url)` 建立唯一约束。
 - 关键词在 D1 中匹配标题、URL、简介、备注、AI 摘要和标签名，多个词为 AND；拉丁字母词按词首匹配。支持上游查询语法的子集：引号短语、`#标签`/`tag:`、`is:fav`、`is:archived`、`is:tagged`、`url:`、`after:`/`before:`（YYYY-MM-DD，UTC），前缀 `-`/`!` 取反；`and`/`or` 被忽略，不支持括号。相关度：标题 4、标签 3、简介/摘要 2、备注/URL 1，同分按时间新→旧。单次最多考虑 1,000 条候选。
 - 缩略图：抓取元数据时读取 `og:image`（及 `twitter:image`），以绝对 http(s) URL 存入 `bookmark_links.image_url`，作为 `content.imageUrl` 返回。只保存 URL，不下载图片（不使用资产存储）。从 Karakeep 导入时保留源书签的 `imageUrl`。
 - 维护任务“刷新网页预览”（`import_jobs.kind = 'previews'`）：为已有书签重新抓取页面，补齐预览图及空的简介/图标，不修改标题、标签和备注；每次 5 条，断点续跑。
+- 内网链接：`localhost`、私有/本地 IP（10/8、127/8、172.16/12、192.168/16、169.254/16、100.64/10、IPv6 回环/ULA/链路本地）、单标签主机名（如 `nas`）以及 `.local`、`.lan`、`.internal`、`.home.arpa` 等局域网后缀。Worker 无法访问这些地址，因此保存、导入和“刷新网页预览”均不抓取（`crawl_status = failure`，无预览图），并自动附加人工标签 `intranet`（“重新生成 AI 标签”会保留）；AI 仍按标题打标签。“刷新网页预览”同时为此前保存的内网书签补加该标签。
+- 新建书签响应仍为 `crawlStatus = pending`（§9.1）；创建时同步抓取成功才写入 `bookmark_links.crawled_at`，enrichment job 完成时据此将 `crawl_status` 定为 `success` 或 `failure`，不再永久停留在 `pending`（客户端对 pending 书签会持续轮询）。
 
 ## 10. 元数据抓取规格
 

@@ -217,6 +217,15 @@ export async function handleEnrichmentBatch(
         db
           .prepare("UPDATE bookmarks SET tagging_status = ? WHERE id = ?")
           .bind(taggingStatus, job.bookmark_id),
+        // Settle the crawl status set to "pending" at creation: the page was read then
+        // (createBookmark) iff crawled_at is set. Clients poll a bookmark while it is pending.
+        db
+          .prepare(
+            `UPDATE bookmarks SET crawl_status = CASE WHEN (SELECT crawled_at FROM bookmark_links WHERE id = bookmarks.id) IS NOT NULL
+               THEN 'success' ELSE 'failure' END
+             WHERE id = ? AND crawl_status = 'pending'`,
+          )
+          .bind(job.bookmark_id),
       ]);
       // 语义搜索索引（可选、尽力而为）：在标题/简介/标签就绪后嵌入；失败不影响 job
       await indexBookmarkQuietly(env, db, job.bookmark_id);

@@ -9,6 +9,7 @@ import { hasChatModel } from "../../queue/regenerate-tags-job.js";
 import { fetchPageMeta } from "../../bookmarks/page-meta.js";
 import { TRPCError } from "@trpc/server";
 import { MAX_BROWSER_IMPORT_ITEMS } from "../../import/netscape.js";
+import { intranetTagStatements, isIntranetUrl } from "../../url/intranet.js";
 
 // 从其他 Karakeep 实例导入书签与标签（后台任务）。
 // 流程：startImportJob 同步 exchange 换 key（立即验证凭据）→ 建 import_jobs 记录 →
@@ -315,6 +316,7 @@ export async function runImportJob(
       db.prepare(
         "INSERT INTO bookmark_links (id, url, title, description, favicon, image_url, crawled_at) VALUES (?, ?, ?, NULL, NULL, ?, ?)",
       ).bind(id, canonical, bm.title ?? null, bm.imageUrl ?? null, createdAt),
+      ...(isIntranetUrl(canonical) ? intranetTagStatements(db, userId, id, now) : []),
     ];
 
     // 标签：查已有或新建，再关联

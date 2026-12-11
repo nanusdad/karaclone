@@ -535,3 +535,22 @@ describe("scheduled cron", () => {
     expect(q.sent.length).toBe(0);
   });
 });
+
+describe("普通 job 结束时确定 crawl_status", () => {
+  it("pending → success if the page was read at creation (crawled_at set), else failure", async () => {
+    await seedAdmin();
+    for (const [n, crawledAt, expected] of [
+      ["read", Date.now(), "success"],
+      ["unread", null, "failure"],
+    ] as const) {
+      const jobId = `job_crawl_${n}`;
+      const bookmarkId = `bm_crawl_${n}`;
+      await seedProbeJob(jobId, bookmarkId, 0);
+      await env.DB.prepare("INSERT OR IGNORE INTO bookmark_links (id, url, crawled_at) VALUES (?, ?, ?)").bind(bookmarkId, `https://example.com/probe/${bookmarkId}`, crawledAt).run();
+      const batch = createMessageBatch("karaclone-phase0-enrichment", [makeMessage(jobId, bookmarkId, 1)]);
+      await dispatch(batch);
+      const bm = await env.DB.prepare("SELECT crawl_status FROM bookmarks WHERE id = ?").bind(bookmarkId).first<{ crawl_status: string }>();
+      expect(bm?.crawl_status).toBe(expected);
+    }
+  });
+});
