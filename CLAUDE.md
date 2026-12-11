@@ -51,6 +51,12 @@ The usual pattern for tRPC tests: seed a user plus an `api_keys` row (with `sha2
 
 **Import / fix jobs**: `imports` router → `IMPORT_QUEUE` → `src/queue/import-consumer.ts`. These are resumable, checkpointed jobs (`kind=import` paginates a source Karakeep instance, capped at 500 bookmarks; `kind=fix` backfills titles and translates English tags to Chinese with the LLM). Progress is persisted so retries resume.
 
+**Browser bookmark import (`src/import/`, spec §9.6)**: Settings → "Import from browser" takes a Chrome, Edge, Firefox or Safari bookmarks HTML export.
+- **Parsing happens in the browser:** server-side parsing of a large file risks the 10 ms CPU limit. `NETSCAPE_PARSER_JS` is the parser's source as a string. The dashboard embeds it verbatim, and `test/netscape-parser.test.ts` runs the same string with `new Function`. That test is in the node project, because workerd forbids eval. Keep the string ES5 with no `${` or backticks.
+- **Upload:** the dashboard sends chunks of 200 items through `imports.addBrowserImportItems` into the D1 staging table `import_items`. `import_items.status` (pending → saved → done) is the per-item checkpoint.
+- **Processing:** the `browser` job handles 5 items per queue run, then re-enqueues itself with `delaySeconds: 15`. If the model is rate-limited (`isRateLimitError`), it pauses with a doubling delay instead of failing items.
+- **Mapping:** folders become `human` tags, and `ADD_DATE` becomes `created_at`.
+
 **Semantic search (`src/search/`, spec §12.4)**: dashboard only. The `semanticSearch` router is KaraClone-only, and the official clients keep `semanticSearchEnabled: false`.
 - **Embeddings and index:** text is embedded with Workers AI `@cf/baai/bge-m3` (1024 dimensions) into a Vectorize index. Vector ids are bookmark ids, with `metadata.userId` used as a filter.
 - **Tracking:** D1's `bookmark_embeddings` records what is indexed, with a hash of model plus text, so the index can be rebuilt from D1. Search results are re-read from D1, so stale vectors are harmless. Vectorize is eventually consistent: new vectors become queryable 1–4 minutes after upsert (measured on the test instance).

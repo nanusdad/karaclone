@@ -7,6 +7,8 @@ import { LocalizedError, readStoredMessage, storeMessage } from "../../i18n/serv
 import { isSemanticSearchAvailable } from "../../search/semantic.js";
 import { hasChatModel } from "../../queue/regenerate-tags-job.js";
 import { fetchPageMeta } from "../../bookmarks/page-meta.js";
+import { TRPCError } from "@trpc/server";
+import { MAX_BROWSER_IMPORT_ITEMS } from "../../import/netscape.js";
 
 // 从其他 Karakeep 实例导入书签与标签（后台任务）。
 // 流程：startImportJob 同步 exchange 换 key（立即验证凭据）→ 建 import_jobs 记录 →
@@ -14,6 +16,8 @@ import { fetchPageMeta } from "../../bookmarks/page-meta.js";
 // 密码不落库；API key 加密存库供后台任务使用，任务完成后保留（可重试）。
 
 const MAX_IMPORT_BOOKMARKS = 500;
+/** Items per addBrowserImportItems call (keeps each request small: free plan 10 ms CPU). */
+const BROWSER_IMPORT_CHUNK = 200;
 const PAGE_SIZE = 100;
 const CONCURRENCY = 5;
 
@@ -34,7 +38,7 @@ const zImportJobSchema = z.object({
   id: z.string(),
   sourceUrl: z.string(),
   email: z.string(),
-  kind: z.enum(["import", "fix", "retag", "translate", "embed", "regenerate"]),
+  kind: z.enum(["import", "fix", "retag", "translate", "embed", "regenerate", "browser"]),
   status: z.enum(["pending", "running", "success", "failed"]),
   total: z.number(),
   imported: z.number(),
@@ -388,7 +392,7 @@ function mapJobRow(row: {
     id: row.id,
     sourceUrl: row.source_url,
     email: row.email,
-    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed" | "regenerate",
+    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed" | "regenerate" | "browser",
     status: row.status as "pending" | "running" | "success" | "failed",
     total: row.total,
     imported: row.imported,
@@ -635,4 +639,118 @@ export const importsRouter = router({
         updated_at: now,
       }, ctx.locale);
     }),
+
+  // ---- Browser bookmark import (KaraClone-only; spec §9.6) ----
+  // The dashboard parses the export file (src/import/netscape.ts), creates the job,
+  // uploads the items in chunks, then starts it. Small chunks keep every request well
+  // inside the free plan's 10 ms CPU.
+  createBrowserImport: protectedProcedure
+    .input(z.object({ fileName: z.string().trim().min(1).max(200), total: z.number().int().min(1).max(MAX_BROWSER_IMPORT_ITEMS) }))
+    .output(z.object({ jobId: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      const id = crypto.randomUUID();
+      const now = Date.now();
+      await ctx.env.DB.prepare(
+        "INSERT INTO import_jobs (id, user_id, source_url, email, api_key_enc, kind, status, total, imported, skipped, failed, error, created_at, updated_at) VALUES (?, ?, ?, '', '', 'browser', 'pending', ?, 0, 0, 0, NULL, ?, ?)",
+      )
+        .bind(id, ctx.user.id, `file:${input.fileName}`, input.total, now, now)
+        .run();
+      return { jobId: id };
+    }),
+
+  addBrowserImportItems: protectedProcedure
+    .input(
+      z.object({
+        jobId: z.string(),
+        offset: z.number().int().min(0).max(MAX_BROWSER_IMPORT_ITEMS - 1),
+        items: z
+          .array(
+            z.object({
+              url: z.string().min(1).max(2048),
+              title: z.string().max(500).nullable(),
+              addedAt: z.number().int().positive().nullable(),
+              folders: z.array(z.string().trim().min(1).max(100)).max(10),
+            }),
+          )
+          .min(1)
+          .max(BROWSER_IMPORT_CHUNK),
+      }),
+    )
+    .output(z.object({ received: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      const job = await ownBrowserJob(ctx.env.DB, ctx.user.id, input.jobId);
+      if (job.status !== "pending" || job.started) throw localizedTrpc("BAD_REQUEST", "server.import.browserStarted");
+      if (input.offset + input.items.length > MAX_BROWSER_IMPORT_ITEMS) throw localizedTrpc("BAD_REQUEST", "server.import.browserTooMany");
+      const db = ctx.env.DB;
+      await db.batch(
+        input.items.map((it, i) =>
+          db
+            .prepare("INSERT OR IGNORE INTO import_items (job_id, seq, url, title, added_at, folders) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(input.jobId, input.offset + i, it.url, it.title, it.addedAt, JSON.stringify(it.folders)),
+        ),
+      );
+      const n = await db.prepare("SELECT COUNT(*) AS n FROM import_items WHERE job_id = ?").bind(input.jobId).first<{ n: number }>();
+      return { received: n?.n ?? 0 };
+    }),
+
+  startBrowserImport: protectedProcedure
+    .input(z.object({ jobId: z.string() }))
+    .output(zImportJobSchema)
+    .mutation(async ({ input, ctx }) => {
+      const job = await ownBrowserJob(ctx.env.DB, ctx.user.id, input.jobId);
+      if (job.status !== "pending" || job.started) throw localizedTrpc("BAD_REQUEST", "server.import.browserStarted");
+      const n = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM import_items WHERE job_id = ?").bind(input.jobId).first<{ n: number }>();
+      if (!n?.n) throw localizedTrpc("BAD_REQUEST", "server.import.browserEmpty");
+      const now = Date.now();
+      await ctx.env.DB.prepare("UPDATE import_jobs SET total = ?, started_at = ?, updated_at = ? WHERE id = ?").bind(n.n, now, now, input.jobId).run();
+      await ctx.env.IMPORT_QUEUE.send({ jobId: input.jobId, userId: ctx.user.id, sourceUrl: job.source_url, apiKeyEnc: "", kind: "browser" });
+      return mapJobRow({ ...job, total: n.n, updated_at: now }, ctx.locale);
+    }),
+
+  /** Remove a job from the list (not its bookmarks). A running job can't be deleted. */
+  deleteImportJob: protectedProcedure
+    .input(z.object({ jobId: z.string() }))
+    .output(z.object({ success: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      const job = await ctx.env.DB.prepare("SELECT status FROM import_jobs WHERE id = ? AND user_id = ?")
+        .bind(input.jobId, ctx.user.id)
+        .first<{ status: string }>();
+      if (!job) throw localizedTrpc("NOT_FOUND", "server.import.jobNotFound");
+      if (job.status === "running") throw localizedTrpc("BAD_REQUEST", "server.import.jobRunning");
+      // import_items go with it (ON DELETE CASCADE)
+      await ctx.env.DB.prepare("DELETE FROM import_jobs WHERE id = ?").bind(input.jobId).run();
+      return { success: true };
+    }),
 });
+
+function localizedTrpc(code: "BAD_REQUEST" | "NOT_FOUND" | "FORBIDDEN", key: string): TRPCError {
+  const cause = new LocalizedError(key);
+  return new TRPCError({ code, message: cause.message, cause });
+}
+
+type BrowserJobRow = {
+  id: string;
+  user_id: string;
+  source_url: string;
+  email: string;
+  kind: string;
+  status: string;
+  total: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  error: string | null;
+  created_at: number;
+  updated_at: number;
+  started_at: number | null;
+};
+
+async function ownBrowserJob(db: D1Database, userId: string, jobId: string): Promise<BrowserJobRow & { started: boolean }> {
+  const job = await db
+    .prepare("SELECT id, user_id, source_url, email, kind, status, total, imported, skipped, failed, error, created_at, updated_at, started_at FROM import_jobs WHERE id = ?")
+    .bind(jobId)
+    .first<BrowserJobRow>();
+  if (!job || job.kind !== "browser") throw localizedTrpc("NOT_FOUND", "server.import.jobNotFound");
+  if (job.user_id !== userId) throw localizedTrpc("FORBIDDEN", "server.tags.forbidden");
+  return { ...job, started: job.started_at !== null };
+}

@@ -43,6 +43,10 @@ export interface ListOptions {
   limit: number;
   cursor: Cursor | null;
   archived: boolean;
+  /** true/false filters; undefined → both */
+  favourited?: boolean;
+  /** Only bookmarks carrying this tag (any attachment type). */
+  tagId?: string;
   sortOrder: "asc" | "desc";
 }
 
@@ -161,23 +165,26 @@ export async function getBookmarks(
 
   const select = `SELECT b.*, l.description, l.favicon
     FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id`;
-  let rows: BookmarkDbRow[];
+  const where = ["b.user_id = ?", "b.archived = ?"];
+  const params: unknown[] = [userId, archivedInt];
+  if (opts.favourited !== undefined) {
+    where.push("b.favourited = ?");
+    params.push(opts.favourited ? 1 : 0);
+  }
+  if (opts.tagId) {
+    where.push("EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id AND bt.tag_id = ?)");
+    params.push(opts.tagId);
+  }
   if (cursor) {
     const cursorMs = cursor.createdAt.getTime();
-    rows = await db
-      .prepare(
-        `${select} WHERE b.user_id = ? AND b.archived = ? AND ((b.created_at ${cmp} ?) OR (b.created_at = ? AND b.id ${cmp} ?)) ORDER BY b.created_at ${order}, b.id ${order} LIMIT ?`,
-      )
-      .bind(userId, archivedInt, cursorMs, cursorMs, cursor.id, limit + 1)
-      .all<BookmarkDbRow>()
-      .then((r) => (r.results ?? []) as BookmarkDbRow[]);
-  } else {
-    rows = await db
-      .prepare(`${select} WHERE b.user_id = ? AND b.archived = ? ORDER BY b.created_at ${order}, b.id ${order} LIMIT ?`)
-      .bind(userId, archivedInt, limit + 1)
-      .all<BookmarkDbRow>()
-      .then((r) => (r.results ?? []) as BookmarkDbRow[]);
+    where.push(`((b.created_at ${cmp} ?) OR (b.created_at = ? AND b.id ${cmp} ?))`);
+    params.push(cursorMs, cursorMs, cursor.id);
   }
+  const rows = await db
+    .prepare(`${select} WHERE ${where.join(" AND ")} ORDER BY b.created_at ${order}, b.id ${order} LIMIT ?`)
+    .bind(...params, limit + 1)
+    .all<BookmarkDbRow>()
+    .then((r) => (r.results ?? []) as BookmarkDbRow[]);
 
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;

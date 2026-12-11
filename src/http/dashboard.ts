@@ -4,6 +4,7 @@
 // 设计：zinc 中性基底 + 单一暖橙 accent；SVG 图标（无 emoji）；移动端首屏优先。
 
 import { DEFAULT_LOCALE, LOCALES } from "../i18n/index.js";
+import { MAX_BROWSER_IMPORT_ITEMS, NETSCAPE_PARSER_JS } from "../import/netscape.js";
 
 // Locales are embedded as a JS literal; "<" is escaped so a translation can never close the <script>.
 const I18N_JSON = JSON.stringify(LOCALES).replace(/</g, "\\u003c");
@@ -320,6 +321,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   /* ============ 设置视图 ============ */
   .settings-grid { display:grid; gap:22px; grid-template-columns:1fr; }
   @media (min-width:900px) { .settings-grid { grid-template-columns:5fr 7fr; align-items:start; } }
+  /* 标签管理 */
+  .tm-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .tm-bar input { flex:1; min-width:160px; padding:8px 12px; border:1px solid var(--border-strong); border-radius:10px;
+    font-size:13.5px; background:var(--surface); color:var(--text); font-family:inherit; }
+  .tm-bar input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(234,88,12,.12); }
+  .tm-merge { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 12px; margin-bottom:12px;
+    border:1px solid var(--accent); border-radius:10px; background:var(--accent-soft); font-size:13px; }
+  .tm-merge select { width:auto; min-width:160px; padding:6px 30px 6px 10px; font-size:13px; }
+  .tm-list { border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface); overflow:hidden; }
+  .tm-row { display:flex; align-items:center; gap:10px; padding:10px 14px; border-top:1px solid var(--border); }
+  .tm-row:first-child { border-top:none; }
+  .tm-row input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent); flex:none; }
+  .tm-name { font-size:14px; font-weight:550; color:var(--text); min-width:0; overflow-wrap:anywhere; }
+  .tm-name input { width:100%; padding:5px 9px; border:1px solid var(--accent); border-radius:8px; font-size:13.5px; font-family:inherit; }
+  .tm-meta { font-size:12px; color:var(--text-3); white-space:nowrap; }
+  .tm-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .tm-acts { display:flex; gap:6px; flex:none; }
+  @media (max-width:640px) { .tm-row { flex-wrap:wrap; } .tm-acts { width:100%; justify-content:flex-end; } }
   .panel {
     background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-lg);
     padding:20px; box-shadow:var(--shadow-xs);
@@ -534,6 +553,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         <span data-i18n="nav.bookmarks"></span>
         <span class="nav-badge" id="nav-bm-count"></span>
       </button>
+      <button class="nav-item" data-nav="tags">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M3.5 12.6V4.9a1.4 1.4 0 0 1 1.4-1.4h7.7l8 8a1.4 1.4 0 0 1 0 2l-7.7 7.7a1.4 1.4 0 0 1-2 0l-7.4-7.4Z"/><circle cx="8.2" cy="8.2" r="1.5"/></svg>
+        <span data-i18n="nav.tags"></span>
+      </button>
       <button class="nav-item" data-nav="settings">
         <svg class="ic" viewBox="0 0 24 24"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z"/><path d="M19.2 14.5a1.6 1.6 0 0 0 .32 1.77l.06.06a1.9 1.9 0 1 1-2.68 2.68l-.06-.06a1.6 1.6 0 0 0-1.77-.32 1.6 1.6 0 0 0-.97 1.46V20.4a1.9 1.9 0 1 1-3.79 0v-.08a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.77.32l-.06.06a1.9 1.9 0 1 1-2.68-2.68l.06-.06a1.6 1.6 0 0 0 .32-1.77 1.6 1.6 0 0 0-1.46-.97H3.6a1.9 1.9 0 1 1 0-3.79h.08a1.6 1.6 0 0 0 1.46-1.05 1.6 1.6 0 0 0-.32-1.77l-.06-.06a1.9 1.9 0 1 1 2.68-2.68l.06.06a1.6 1.6 0 0 0 1.77.32h.08a1.6 1.6 0 0 0 .97-1.46V3.6a1.9 1.9 0 1 1 3.79 0v.08a1.6 1.6 0 0 0 .97 1.46 1.6 1.6 0 0 0 1.77-.32l.06-.06a1.9 1.9 0 1 1 2.68 2.68l-.06.06a1.6 1.6 0 0 0-.32 1.77v.08a1.6 1.6 0 0 0 1.46.97h.08a1.9 1.9 0 1 1 0 3.79h-.08a1.6 1.6 0 0 0-1.46.97Z"/></svg>
         <span data-i18n="nav.settings"></span>
@@ -648,6 +671,14 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
               <button type="submit" id="import-submit" class="btn block" data-i18n="import.submit"></button>
               <div class="error" id="import-error" style="margin-top:8px"></div>
             </form>
+            <h3 style="font-size:13px;margin:22px 0 6px" data-i18n="bimport.title"></h3>
+            <p class="p-desc" style="margin-bottom:10px" data-i18n="bimport.desc"></p>
+            <div class="field">
+              <input id="bimport-file" type="file" accept=".html,.htm,text/html" data-i18n-title="bimport.choose">
+            </div>
+            <div class="muted" id="bimport-preview" style="font-size:12.5px;margin-bottom:10px"></div>
+            <button type="button" id="bimport-submit" class="btn block" data-i18n="bimport.submit" disabled></button>
+            <div class="error" id="bimport-error" style="margin-top:8px"></div>
             <h3 style="font-size:13px;margin:20px 0 10px" data-i18n="mtn.title"></h3>
             <p class="p-desc" style="margin-bottom:10px" data-i18n="mtn.desc"></p>
             <div class="mtn-grid">
@@ -685,6 +716,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- 标签管理视图 -->
+      <section id="tags-view" class="hidden">
+        <div class="section-head">
+          <h2 data-i18n="nav.tags"></h2>
+          <span class="count-lbl" id="tm-count"></span>
+        </div>
+        <div class="tm-bar">
+          <input id="tm-search" type="search" data-i18n-placeholder="tagm.searchPlaceholder">
+          <button type="button" class="btn secondary sm" id="tm-delete-unused" data-i18n="tagm.deleteUnused"></button>
+        </div>
+        <form class="tm-bar" id="tm-create-form">
+          <input id="tm-new-name" maxlength="100" data-i18n-placeholder="tagm.newPlaceholder">
+          <button type="submit" class="btn sm" data-i18n="tagm.create"></button>
+        </form>
+        <div class="tm-merge hidden" id="tm-merge-bar"></div>
+        <div id="tm-list"></div>
       </section>
 
       <!-- 账户视图 -->
@@ -728,6 +777,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   <button class="tb-item active" data-nav="bookmarks">
     <svg class="ic" viewBox="0 0 24 24"><path d="M6 3.5h12A1.5 1.5 0 0 1 19.5 5v16l-4.2-2.6L12 20l-3.3-1.6L4.5 21V5A1.5 1.5 0 0 1 6 3.5Z"/></svg>
     <span data-i18n="nav.bookmarks"></span>
+  </button>
+  <button class="tb-item" data-nav="tags">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M3.5 12.6V4.9a1.4 1.4 0 0 1 1.4-1.4h7.7l8 8a1.4 1.4 0 0 1 0 2l-7.7 7.7a1.4 1.4 0 0 1-2 0l-7.4-7.4Z"/><circle cx="8.2" cy="8.2" r="1.5"/></svg>
+    <span data-i18n="nav.tags"></span>
   </button>
   <button class="tb-item" data-nav="settings">
     <svg class="ic" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.05.05a2 2 0 1 1-2.83 2.83l-.05-.05a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.05.05a2 2 0 1 1-2.83-2.83l.05-.05a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.05-.05a2 2 0 1 1 2.83-2.83l.05.05a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.55 1.7 1.7 0 0 0 1.87-.34l.05-.05a2 2 0 1 1 2.83 2.83l-.05.05a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1.03Z"/></svg>
@@ -935,10 +988,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   }
 
   // ---- 视图切换（三视图 + 侧栏/底部导航同步） ----
-  var VIEW_TITLES = { bookmarks: "nav.bookmarks", settings: "nav.settings", account: "nav.account" };
+  var VIEW_TITLES = { bookmarks: "nav.bookmarks", tags: "nav.tags", settings: "nav.settings", account: "nav.account" };
   var currentView = "bookmarks";
   function switchView(name) {
-    ["bookmarks", "settings", "account"].forEach(function (v) {
+    ["bookmarks", "tags", "settings", "account"].forEach(function (v) {
       document.getElementById(v + "-view").classList.toggle("hidden", v !== name);
     });
     document.querySelectorAll("[data-nav]").forEach(function (el) {
@@ -950,6 +1003,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     else { stopAutoRefresh(); }
     if (name === "settings") { loadLlmConfig(); loadImportJobs(); startImportPolling(); }
     else if (name === "account") { loadAccount(); }
+    else if (name === "tags") { loadTagManager(); }
   }
   document.querySelectorAll("[data-nav]").forEach(function (el) {
     el.addEventListener("click", function () { switchView(el.dataset.nav); });
@@ -1382,6 +1436,164 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     } catch (e) { /* 标签加载失败不阻塞 */ }
   }
 
+  // ---- 标签管理（tags.list/create/update/delete/deleteUnused/merge）----
+  var tm = { tags: [], selected: {}, editing: null };
+  async function loadTagManager() {
+    var listEl = document.getElementById("tm-list");
+    try {
+      var all = [];
+      var cursor = { page: 0 };
+      for (var i = 0; i < 20 && cursor; i++) { // up to 2,000 tags
+        var data = await trpc("tags.list", { sortBy: "name", limit: 100, cursor: cursor }, "GET");
+        all = all.concat(data.tags);
+        cursor = data.nextCursor;
+      }
+      tm.tags = all;
+      Object.keys(tm.selected).forEach(function (id) {
+        if (!all.some(function (t) { return t.id === id; })) delete tm.selected[id];
+      });
+      renderTagManager();
+    } catch (err) {
+      listEl.innerHTML = '<div class="load-fail">' + esc(tr("tagm.loadFailed", { error: err.message || tr("common.unknownError") })) + "</div>";
+    }
+  }
+  function renderTagManager() {
+    var q = document.getElementById("tm-search").value.trim().toLowerCase();
+    var shown = tm.tags.filter(function (t) { return !q || t.name.toLowerCase().indexOf(q) !== -1; });
+    var unused = tm.tags.filter(function (t) { return t.numBookmarks === 0; }).length;
+    document.getElementById("tm-count").textContent = tr("tagm.count", { n: tm.tags.length });
+    var du = document.getElementById("tm-delete-unused");
+    du.textContent = tr("tagm.deleteUnusedN", { n: unused });
+    du.disabled = unused === 0;
+    var listEl = document.getElementById("tm-list");
+    if (!tm.tags.length) {
+      listEl.innerHTML = '<div class="empty"><div class="empty-t">' + esc(tr("tagm.empty")) + "</div><div>" + esc(tr("tagm.emptyDesc")) + "</div></div>";
+    } else if (!shown.length) {
+      listEl.innerHTML = '<div class="empty"><div class="empty-t">' + esc(tr("tagm.noMatch")) + "</div></div>";
+    } else {
+      listEl.innerHTML = '<div class="tm-list">' + shown.map(function (t) {
+        var by = t.numBookmarksByAttachedType || {};
+        var meta = tr("tagm.usage", { n: t.numBookmarks, ai: by.ai || 0, human: by.human || 0 });
+        var name = tm.editing === t.id
+          ? '<input data-tm-rename="' + t.id + '" value="' + esc(t.name) + '" maxlength="100">'
+          : esc(t.name);
+        return '<div class="tm-row" data-id="' + t.id + '">' +
+          '<input type="checkbox" data-tm-select="' + t.id + '"' + (tm.selected[t.id] ? " checked" : "") + ' aria-label="' + esc(tr("tagm.select")) + '">' +
+          '<div class="tm-main"><div class="tm-name">' + name + '</div><div class="tm-meta">' + esc(meta) + "</div></div>" +
+          '<div class="tm-acts">' +
+            (t.numBookmarks > 0 ? '<button type="button" class="btn ghost sm" data-tm-act="view" data-id="' + t.id + '">' + esc(tr("tagm.view")) + "</button>" : "") +
+            (tm.editing === t.id
+              ? '<button type="button" class="btn sm" data-tm-act="save" data-id="' + t.id + '">' + esc(tr("common.save")) + "</button>" +
+                '<button type="button" class="btn ghost sm" data-tm-act="cancel" data-id="' + t.id + '">' + esc(tr("common.cancel")) + "</button>"
+              : '<button type="button" class="btn secondary sm" data-tm-act="rename" data-id="' + t.id + '">' + esc(tr("tagm.rename")) + "</button>") +
+            '<button type="button" class="btn danger-ghost sm" data-tm-act="delete" data-id="' + t.id + '">' + esc(tr("common.delete")) + "</button>" +
+          "</div></div>";
+      }).join("") + "</div>";
+      var input = listEl.querySelector("[data-tm-rename]");
+      if (input) { input.focus(); input.select(); }
+    }
+    renderMergeBar();
+  }
+  function renderMergeBar() {
+    var bar = document.getElementById("tm-merge-bar");
+    var ids = Object.keys(tm.selected);
+    if (ids.length < 2) { bar.classList.add("hidden"); bar.innerHTML = ""; return; }
+    var picked = tm.tags.filter(function (t) { return tm.selected[t.id]; });
+    picked.sort(function (a, b) { return b.numBookmarks - a.numBookmarks; });
+    bar.innerHTML = "<span>" + esc(tr("tagm.mergeInto", { n: picked.length })) + "</span>" +
+      '<select id="tm-merge-target">' + picked.map(function (t) {
+        return '<option value="' + t.id + '">' + esc(t.name) + "</option>";
+      }).join("") + "</select>" +
+      '<button type="button" class="btn sm" id="tm-merge-go">' + esc(tr("tagm.merge")) + "</button>" +
+      '<button type="button" class="btn ghost sm" id="tm-merge-clear">' + esc(tr("common.cancel")) + "</button>";
+    bar.classList.remove("hidden");
+  }
+  function tagById(id) { return tm.tags.filter(function (t) { return t.id === id; })[0]; }
+  async function tagMutation(fn, okMsg) {
+    try {
+      await fn();
+      if (okMsg) toast(okMsg);
+      await loadTagManager();
+      loadTagFilter();
+    } catch (err) {
+      toast(err.message || tr("common.unknownError"), true);
+    }
+  }
+  async function saveRename(id) {
+    var input = document.querySelector('[data-tm-rename="' + id + '"]');
+    var t = tagById(id);
+    if (!input || !t) return;
+    var name = input.value.trim();
+    if (!name || name === t.name) { tm.editing = null; renderTagManager(); return; }
+    tm.editing = null;
+    await tagMutation(function () { return trpc("tags.update", { tagId: id, name: name }); }, tr("tagm.renamed", { name: name }));
+  }
+  document.getElementById("tm-search").addEventListener("input", renderTagManager);
+  document.getElementById("tm-create-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var input = document.getElementById("tm-new-name");
+    var name = input.value.trim();
+    if (!name) return;
+    await tagMutation(async function () {
+      await trpc("tags.create", { name: name });
+      input.value = "";
+    }, tr("tagm.created", { name: name }));
+  });
+  document.getElementById("tm-delete-unused").addEventListener("click", async function () {
+    if (!confirm(tr("tagm.deleteUnusedConfirm"))) return;
+    await tagMutation(async function () {
+      var res = await trpc("tags.deleteUnused", {});
+      toast(tr("tagm.deletedUnused", { n: res.deletedTags }));
+    });
+  });
+  document.getElementById("tm-list").addEventListener("change", function (e) {
+    var id = e.target.getAttribute("data-tm-select");
+    if (!id) return;
+    if (e.target.checked) tm.selected[id] = true; else delete tm.selected[id];
+    renderMergeBar();
+  });
+  document.getElementById("tm-list").addEventListener("keydown", function (e) {
+    var id = e.target.getAttribute("data-tm-rename");
+    if (!id) return;
+    if (e.key === "Enter") { e.preventDefault(); saveRename(id); }
+    if (e.key === "Escape") { tm.editing = null; renderTagManager(); }
+  });
+  document.getElementById("tm-list").addEventListener("click", async function (e) {
+    var btn = e.target.closest("[data-tm-act]");
+    if (!btn) return;
+    var id = btn.dataset.id;
+    var act = btn.getAttribute("data-tm-act");
+    var t = tagById(id);
+    if (act === "rename") { tm.editing = id; renderTagManager(); }
+    else if (act === "cancel") { tm.editing = null; renderTagManager(); }
+    else if (act === "save") { await saveRename(id); }
+    else if (act === "delete" && t) {
+      if (!confirm(tr("tagm.deleteConfirm", { name: t.name, n: t.numBookmarks }))) return;
+      delete tm.selected[id];
+      await tagMutation(function () { return trpc("tags.delete", { tagId: id }); }, tr("tagm.deleted", { name: t.name }));
+    } else if (act === "view") {
+      state.tagId = id;
+      switchView("bookmarks");
+      await loadBookmarks(false);
+      await loadTagFilter();
+      var chip = document.querySelector('.tag-chip[data-tag="' + id + '"]');
+      if (chip) chip.classList.add("active");
+    }
+  });
+  document.getElementById("tm-merge-bar").addEventListener("click", async function (e) {
+    if (e.target.id === "tm-merge-clear") { tm.selected = {}; renderTagManager(); return; }
+    if (e.target.id !== "tm-merge-go") return;
+    var into = document.getElementById("tm-merge-target").value;
+    var target = tagById(into);
+    var from = Object.keys(tm.selected).filter(function (id) { return id !== into; });
+    if (!target || !from.length) return;
+    if (!confirm(tr("tagm.mergeConfirm", { n: from.length, name: target.name }))) return;
+    await tagMutation(async function () {
+      await trpc("tags.merge", { intoTagId: into, fromTagIds: from });
+      tm.selected = {};
+    }, tr("tagm.merged", { n: from.length, name: target.name }));
+  });
+
   // ---- 书签操作 ----
   document.getElementById("bookmark-list").addEventListener("click", async function (e) {
     var btn = e.target.closest("[data-act]");
@@ -1585,7 +1797,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   var importJobs = [];
   var importPollTimer = null;
 
-  var KIND_KEYS = { import: "job.kind.import", fix: "job.kind.fix", retag: "job.kind.retag", translate: "job.kind.translate", embed: "job.kind.embed", regenerate: "job.kind.regenerate" };
+  var KIND_KEYS = { import: "job.kind.import", fix: "job.kind.fix", retag: "job.kind.retag", translate: "job.kind.translate", embed: "job.kind.embed", regenerate: "job.kind.regenerate", browser: "job.kind.browser" };
   function kindName(kind) { return tr(KIND_KEYS[kind] || "job.kind.unknown"); }
   function fmtJobStatus(job) {
     if (job.status === "pending") return tr("job.status.pending");
@@ -1601,6 +1813,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         ? '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="17" r="2"/>'
         : kind === "translate"
           ? '<path d="M4 5h10M9 3v2M6.5 5c0 4 3 7 7 8M13 13l-2 2M11 15l-3 3M8 12c-1.5-1-3-3-3.5-5"/>'
+        : kind === "browser"
+          ? '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M7 6.8h.01M9.5 6.8h.01M12 12v5m0 0 2.2-2.2M12 17l-2.2-2.2"/>'
         : kind === "regenerate"
           ? '<path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>'
         : kind === "embed"
@@ -1623,7 +1837,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       var stateCls = j.status === "success" ? "ok" : j.status === "failed" ? "fail" : "run";
       var failSuffix = j.failed > 0 ? tr("job.detail.failedSuffix", { n: j.failed }) : "";
       var detail = j.status === "success"
-        ? (j.kind === "retag" ? tr("job.detail.retag", { n: j.imported }) : j.kind === "embed" ? tr("job.detail.embed", { n: j.imported }) : j.kind === "regenerate" ? tr("job.detail.regenerate", { n: j.imported }) + failSuffix : j.kind === "translate" ? tr("job.detail.translate", { n: j.skipped }) + failSuffix : tr("job.detail.import", { imported: j.imported, skipped: j.skipped }) + failSuffix)
+        ? (j.kind === "retag" ? tr("job.detail.retag", { n: j.imported }) : j.kind === "embed" ? tr("job.detail.embed", { n: j.imported }) : j.kind === "regenerate" ? tr("job.detail.regenerate", { n: j.imported }) + failSuffix : j.kind === "browser" ? tr("job.detail.browser", { imported: j.imported, skipped: j.skipped }) + failSuffix : j.kind === "translate" ? tr("job.detail.translate", { n: j.skipped }) + failSuffix : tr("job.detail.import", { imported: j.imported, skipped: j.skipped }) + failSuffix)
         : j.status === "failed"
           ? (j.error || tr("job.detail.failed"))
           : tr("job.detail.progress", { done: j.imported + j.skipped + j.failed, total: j.total });
@@ -1637,6 +1851,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           '<div class="j-actions">' +
             (j.status === "failed" ? '<button type="button" class="btn secondary sm" data-act="retry">' + esc(tr("job.retry")) + '</button>' : "") +
             (j.status === "success" && j.kind === "import" ? '<button type="button" class="btn secondary sm" data-act="fix">' + esc(tr("job.fix")) + '</button>' : "") +
+            (j.kind === "browser" && j.status !== "running" ? '<button type="button" class="btn ghost sm" data-act="remove">' + esc(tr("job.remove")) + '</button>' : "") +
           "</div>" +
         "</div>";
     }
@@ -1714,12 +1929,22 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   });
 
   document.getElementById("import-jobs").addEventListener("click", async function (e) {
-    var btn = e.target.closest("button[data-act='retry'], button[data-act='fix']");
+    var btn = e.target.closest("button[data-act='retry'], button[data-act='fix'], button[data-act='remove']");
     if (!btn) return;
     if (btn.disabled) return;
     var jobEl = btn.closest(".job");
     if (!jobEl) return;
     var jobId = jobEl.getAttribute("data-id");
+    if (btn.getAttribute("data-act") === "remove") {
+      if (!confirm(tr("job.removeConfirm"))) return;
+      try {
+        await trpc("imports.deleteImportJob", { jobId: jobId });
+        await loadImportJobs();
+      } catch (err) {
+        toast(err.message || tr("common.unknownError"), true);
+      }
+      return;
+    }
     var isFix = btn.getAttribute("data-act") === "fix";
     btn.disabled = true;
     btn.textContent = isFix ? tr("job.fixing") : tr("job.retrying");
@@ -1738,6 +1963,72 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       btn.textContent = isFix ? tr("job.fix") : tr("job.retry");
       var errEl = document.getElementById("import-error");
       errEl.textContent = err.message || (isFix ? tr("job.fixFailed") : tr("job.retryFailed"));
+    }
+  });
+
+  // ---- 浏览器书签导入（Netscape 书签文件；在浏览器内解析，分块上传）----
+  ${NETSCAPE_PARSER_JS}
+  var BIMPORT_MAX = ${MAX_BROWSER_IMPORT_ITEMS};
+  var BIMPORT_CHUNK = 200;
+  var bimport = null; // { fileName, items, folderCount, skipped }
+  document.getElementById("bimport-file").addEventListener("change", function (e) {
+    var file = e.target.files && e.target.files[0];
+    var preview = document.getElementById("bimport-preview");
+    var submit = document.getElementById("bimport-submit");
+    document.getElementById("bimport-error").textContent = "";
+    bimport = null;
+    submit.disabled = true;
+    preview.textContent = "";
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var parsed;
+      try { parsed = parseNetscapeBookmarks(String(reader.result || "")); }
+      catch (err) { parsed = { items: [], folderCount: 0, skipped: { nonWeb: 0, duplicates: 0 } }; }
+      if (!parsed.items.length) {
+        document.getElementById("bimport-error").textContent = tr("bimport.noneFound");
+        return;
+      }
+      var lines = [tr("bimport.found", { n: parsed.items.length, folders: parsed.folderCount })];
+      if (parsed.skipped.nonWeb) lines.push(tr("bimport.skippedNonWeb", { n: parsed.skipped.nonWeb }));
+      if (parsed.skipped.duplicates) lines.push(tr("bimport.skippedDup", { n: parsed.skipped.duplicates }));
+      if (parsed.items.length > BIMPORT_MAX) {
+        lines.push(tr("bimport.capped", { max: BIMPORT_MAX }));
+        parsed.items = parsed.items.slice(0, BIMPORT_MAX);
+      }
+      preview.textContent = lines.join(" · ");
+      bimport = { fileName: file.name || "bookmarks.html", items: parsed.items };
+      submit.disabled = false;
+    };
+    reader.onerror = function () { document.getElementById("bimport-error").textContent = tr("bimport.readFailed"); };
+    reader.readAsText(file);
+  });
+  document.getElementById("bimport-submit").addEventListener("click", async function () {
+    if (!bimport) return;
+    var btn = this;
+    var errEl = document.getElementById("bimport-error");
+    var preview = document.getElementById("bimport-preview");
+    var items = bimport.items;
+    errEl.textContent = "";
+    btn.disabled = true;
+    try {
+      var created = await trpc("imports.createBrowserImport", { fileName: bimport.fileName.slice(0, 200), total: items.length });
+      for (var i = 0; i < items.length; i += BIMPORT_CHUNK) {
+        btn.textContent = tr("bimport.uploading", { done: i, total: items.length });
+        await trpc("imports.addBrowserImportItems", { jobId: created.jobId, offset: i, items: items.slice(i, i + BIMPORT_CHUNK) });
+      }
+      await trpc("imports.startBrowserImport", { jobId: created.jobId });
+      toast(tr("bimport.started", { n: items.length }));
+      bimport = null;
+      preview.textContent = "";
+      document.getElementById("bimport-file").value = "";
+      await loadImportJobs();
+      startImportPolling();
+    } catch (err) {
+      errEl.textContent = err.message || tr("bimport.failed");
+      btn.disabled = false;
+    } finally {
+      btn.textContent = tr("bimport.submit");
     }
   });
 

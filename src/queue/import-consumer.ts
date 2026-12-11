@@ -8,6 +8,7 @@ import { runImportJob } from "../trpc/routers/imports.js";
 import { runFixJob, runRetagJob, runTranslateJob } from "../trpc/routers/import-fix.js";
 import { runEmbedJob } from "../search/embed-job.js";
 import { runRegenerateTagsJob } from "./regenerate-tags-job.js";
+import { runBrowserImportJob } from "../import/browser-import-job.js";
 
 const RETRY_DELAYS = [30, 300, 1800] as const;
 
@@ -16,7 +17,9 @@ export interface ImportQueueMessage {
   userId: string;
   sourceUrl: string;
   apiKeyEnc: string;
-  kind?: "import" | "fix" | "retag" | "translate" | "embed" | "regenerate";
+  kind?: "import" | "fix" | "retag" | "translate" | "embed" | "regenerate" | "browser";
+  /** browser import: seconds of the last rate-limit pause */
+  backoff?: number;
 }
 
 export function parseImportQueueMessage(input: unknown): ImportQueueMessage {
@@ -65,6 +68,9 @@ export async function handleImportBatch(
       } else if (msg.kind === "embed") {
         // 维护任务：构建/刷新语义搜索索引；每次最多处理一批，剩余部分重新入队续跑
         await runEmbedJob(env, db, { ...msg, kind: "embed" });
+      } else if (msg.kind === "browser") {
+        // 浏览器书签导入：每次处理几条，按节奏重新入队续跑；模型限流时暂停
+        await runBrowserImportJob(env, db, { ...msg, kind: "browser" }, opts);
       } else if (msg.kind === "regenerate") {
         // 维护任务：用当前对话模型重新生成 AI 标签；每次最多处理一批，剩余部分重新入队续跑
         await runRegenerateTagsJob(env, db, { ...msg, kind: "regenerate" }, opts);
