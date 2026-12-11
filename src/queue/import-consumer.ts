@@ -9,6 +9,7 @@ import { runFixJob, runRetagJob, runTranslateJob } from "../trpc/routers/import-
 import { runEmbedJob } from "../search/embed-job.js";
 import { runRegenerateTagsJob } from "./regenerate-tags-job.js";
 import { runBrowserImportJob } from "../import/browser-import-job.js";
+import { runRefreshPreviewsJob } from "./refresh-previews-job.js";
 
 const RETRY_DELAYS = [30, 300, 1800] as const;
 
@@ -17,7 +18,7 @@ export interface ImportQueueMessage {
   userId: string;
   sourceUrl: string;
   apiKeyEnc: string;
-  kind?: "import" | "fix" | "retag" | "translate" | "embed" | "regenerate" | "browser";
+  kind?: "import" | "fix" | "retag" | "translate" | "embed" | "regenerate" | "browser" | "previews";
   /** browser import: seconds of the last rate-limit pause */
   backoff?: number;
 }
@@ -71,6 +72,9 @@ export async function handleImportBatch(
       } else if (msg.kind === "browser") {
         // 浏览器书签导入：每次处理几条，按节奏重新入队续跑；模型限流时暂停
         await runBrowserImportJob(env, db, { ...msg, kind: "browser" }, opts);
+      } else if (msg.kind === "previews") {
+        // 维护任务：重新抓取网页预览图（缩略图）及缺失的简介/图标；每次最多处理一批，剩余部分重新入队续跑
+        await runRefreshPreviewsJob(env, db, { ...msg, kind: "previews" }, opts);
       } else if (msg.kind === "regenerate") {
         // 维护任务：用当前对话模型重新生成 AI 标签；每次最多处理一批，剩余部分重新入队续跑
         await runRegenerateTagsJob(env, db, { ...msg, kind: "regenerate" }, opts);

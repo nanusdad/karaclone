@@ -281,5 +281,11 @@
   "server.import.browserTooMany": "单次导入的书签过多",
   "server.import.browserEmpty": "此导入没有上传任何内容",
   "server.import.jobNotFound": "找不到该导入任务",
-  "server.import.jobRunning": "正在运行的任务不能移除，请等待其完成"
+  "server.import.jobRunning": "正在运行的任务不能移除，请等待其完成",
+  "account.tzDevice": "本设备：{tz}",
+  "account.tzSaved": "时区已设为 {tz}",
+  "server.settings.badTimezone": "未知时区：{tz}",
+  "mtn.previews": "刷新网页预览",
+  "job.kind.previews": "刷新网页预览",
+  "job.detail.previews": "找到 {n} 张预览图"
 }
