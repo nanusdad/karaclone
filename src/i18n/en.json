@@ -218,7 +218,7 @@
   "bm.search.semanticPlaceholder": "Search by meaning…",
   "bm.search.results": "{n} results",
   "bm.search.noResults": "No matching bookmarks",
-  "bm.search.noResultsDesc": "Try different words. New bookmarks become searchable a few minutes after saving; older ones after building the search index in Settings.",
+  "bm.search.noResultsDesc": "Try different words. Search matches by meaning and by exact words in titles, links and tags; matching by meaning starts a few minutes after a bookmark is saved.",
   "mtn.embed": "Build search index",
   "job.kind.embed": "Search index",
   "job.detail.embed": "Indexed {n} bookmarks",

@@ -218,7 +218,7 @@
   "bm.search.semanticPlaceholder": "按含义搜索…",
   "bm.search.results": "{n} 条结果",
   "bm.search.noResults": "没有匹配的书签",
-  "bm.search.noResultsDesc": "换个说法试试。新书签保存几分钟后即可搜索；旧书签需先在设置中构建搜索索引。",
+  "bm.search.noResultsDesc": "换个说法试试。搜索会按含义以及标题、链接和标签中的原词匹配；按含义匹配在书签保存几分钟后生效。",
   "mtn.embed": "构建搜索索引",
   "job.kind.embed": "搜索索引",
   "job.detail.embed": "已索引 {n} 个书签",

@@ -493,6 +493,7 @@ Queue 的 Free 24 小时保留期不可配置。创建 Queue 时不得传 retent
 - 接口：KaraClone 专有 tRPC router `semanticSearch`（`status`、`query`），不属于 Karakeep 协议。
 - 模型：Workers AI `@cf/baai/bge-m3`（多语言，1024 维）。嵌入文本为标题、简介、摘要、备注、标签和 URL。
 - 存储：向量存于 Cloudflare Vectorize（cosine、1024 维，`userId` 元数据索引用于按用户过滤）。D1 仍为唯一真源：`bookmark_embeddings` 记录已嵌入的书签、模型和文本哈希，索引可随时由 D1 重建；搜索结果以 D1 为准，过滤已删除书签。
+- 查询：向量匹配需相似度 ≥ 0.40 且与最佳结果相差不超过 0.08（Vectorize 总是返回 topK，无阈值会列出全部书签）；同时合并 D1 关键词匹配（标题、URL、简介、备注、摘要、标签），排在向量结果之后，保证原词可搜到，且新书签在向量可查询前即可被找到。
 - 写入：书签 enrichment 完成后尽力嵌入，失败不影响保存、标签或 job 状态；维护任务 `embed`（构建搜索索引）按哈希只嵌入新增或变化的书签，每次队列调用最多 100 条并重新入队续跑。删除书签时同步删除向量。
 - 可选：未绑定 `VECTORIZE` 时功能自动关闭，其余行为不变；生产环境需先创建索引和元数据索引再添加绑定。
 - 免费层预算：Vectorize 免费层约 500 万存储维度（1024 维约 4,800 条书签）和每月 3,000 万查询维度；嵌入调用计入 Workers AI 每日 10,000 Neurons 免费额度（bge-m3 约 1,075 Neurons / 百万 token，单条书签约百 token）。超过约 4,800 条书签需付费计划或更小维度的模型。

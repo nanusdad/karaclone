@@ -197,7 +197,63 @@ export async function removeFromIndexQuietly(env: { VECTORIZE?: Vectorize }, ids
   }
 }
 
-/** Bookmark ids of one user ranked by similarity to `query`, best first. */
+// Relevance cutoff. Vectorize always returns the topK nearest vectors, however weak, so
+// without a cutoff every search lists every bookmark. Measured with bge-m3 on real
+// bookmarks: relevant matches score ~0.42-0.67, unrelated ones ~0.23-0.44 (unrelated
+// queries such as "car repair" top out ~0.36). A match is kept when it clears
+// MIN_SCORE and is within RELATIVE_GAP of the best match.
+export const MIN_SCORE = 0.4;
+export const RELATIVE_GAP = 0.08;
+
+export function filterRelevant<T extends { score: number }>(matches: T[]): T[] {
+  if (matches.length === 0) return [];
+  const best = Math.max(...matches.map((m) => m.score));
+  return matches.filter((m) => m.score >= MIN_SCORE && m.score >= best - RELATIVE_GAP);
+}
+
+/**
+ * Bookmark ids of one user whose text contains `query`, newest first.
+ * Complements the vector search: exact words always match, and new bookmarks are
+ * found during the minutes Vectorize takes to make fresh vectors queryable.
+ * A query starting with a Latin letter or digit must match at the start of a word
+ * ("bun" finds "buns", but "ai" does not find "kitchenaid"); other scripts such as
+ * Chinese, which has no spaces between words, match anywhere.
+ */
+export async function keywordQuery(db: D1Database, userId: string, query: string, limit: number): Promise<string[]> {
+  const pattern = "%" + query.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+  const rows = await db
+    .prepare(
+      `SELECT b.id, b.title, b.canonical_url, b.note, b.summary, l.description,
+              (SELECT group_concat(t.name, ' ') FROM bookmark_tags bt JOIN tags t ON t.id = bt.tag_id
+                WHERE bt.bookmark_id = b.id) AS tag_names
+       FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id
+       WHERE b.user_id = ?1 AND (
+         b.title LIKE ?2 ESCAPE '\\' OR b.canonical_url LIKE ?2 ESCAPE '\\' OR b.note LIKE ?2 ESCAPE '\\'
+         OR b.summary LIKE ?2 ESCAPE '\\' OR l.description LIKE ?2 ESCAPE '\\'
+         OR EXISTS (SELECT 1 FROM bookmark_tags bt JOIN tags t ON t.id = bt.tag_id
+                    WHERE bt.bookmark_id = b.id AND t.name LIKE ?2 ESCAPE '\\'))
+       ORDER BY b.created_at DESC LIMIT 200`,
+    )
+    .bind(userId, pattern)
+    .all<{ id: string; title: string | null; canonical_url: string; note: string | null; summary: string | null; description: string | null; tag_names: string | null }>();
+  const needle = query.toLowerCase();
+  const wordStart = /^[a-z0-9]/i.test(query);
+  const matches = (text: string | null): boolean => {
+    if (!text) return false;
+    const hay = text.toLowerCase();
+    if (!wordStart) return hay.includes(needle);
+    for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
+      if (i === 0 || !/[a-z0-9]/.test(hay[i - 1]!)) return true;
+    }
+    return false;
+  };
+  return (rows.results ?? [])
+    .filter((r) => [r.title, r.canonical_url, r.note, r.summary, r.description, r.tag_names].some(matches))
+    .slice(0, limit)
+    .map((r) => r.id);
+}
+
+/** Bookmark ids of one user ranked by similarity to `query`, best first (unfiltered). */
 export async function semanticQuery(
   env: SemanticEnv,
   userId: string,
