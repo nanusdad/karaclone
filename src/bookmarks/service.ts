@@ -183,29 +183,8 @@ export async function getBookmarks(
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page.at(-1);
 
-  // 批量查本页书签的标签（bookmark_tags join tags）
   const bookmarks = page.map(mapRow);
-  if (bookmarks.length > 0) {
-    const placeholders = bookmarks.map(() => "?").join(",");
-    const tagRows = await db
-      .prepare(
-        `SELECT bt.bookmark_id, t.id, t.name, bt.attached_by
-         FROM bookmark_tags bt JOIN tags t ON t.id = bt.tag_id
-         WHERE bt.bookmark_id IN (${placeholders})
-         ORDER BY bt.attached_at ASC, t.name ASC`,
-      )
-      .bind(...bookmarks.map((b) => b.id))
-      .all<{ bookmark_id: string; id: string; name: string; attached_by: string }>();
-    const byBookmark = new Map<string, ServiceBookmark["tags"]>();
-    for (const r of tagRows.results ?? []) {
-      const list = byBookmark.get(r.bookmark_id) ?? [];
-      list.push({ id: r.id, name: r.name, attachedBy: r.attached_by as "ai" | "human" });
-      byBookmark.set(r.bookmark_id, list);
-    }
-    for (const b of bookmarks) {
-      b.tags = byBookmark.get(b.id) ?? [];
-    }
-  }
+  await attachTags(db, bookmarks);
 
   return {
     bookmarks,
@@ -257,4 +236,56 @@ export async function getReadingProgress(
     readingProgressAnchor: row.anchor,
     readingProgressPercent: row.percent,
   };
+}
+
+// 批量查书签的标签（bookmark_tags join tags），就地写入 bookmark.tags
+async function attachTags(db: D1Database, bookmarks: ServiceBookmark[]): Promise<void> {
+  if (bookmarks.length === 0) return;
+  const placeholders = bookmarks.map(() => "?").join(",");
+  const tagRows = await db
+    .prepare(
+      `SELECT bt.bookmark_id, t.id, t.name, bt.attached_by
+       FROM bookmark_tags bt JOIN tags t ON t.id = bt.tag_id
+       WHERE bt.bookmark_id IN (${placeholders})
+       ORDER BY bt.attached_at ASC, t.name ASC`,
+    )
+    .bind(...bookmarks.map((b) => b.id))
+    .all<{ bookmark_id: string; id: string; name: string; attached_by: string }>();
+  const byBookmark = new Map<string, ServiceBookmark["tags"]>();
+  for (const r of tagRows.results ?? []) {
+    const list = byBookmark.get(r.bookmark_id) ?? [];
+    list.push({ id: r.id, name: r.name, attachedBy: r.attached_by as "ai" | "human" });
+    byBookmark.set(r.bookmark_id, list);
+  }
+  for (const b of bookmarks) {
+    b.tags = byBookmark.get(b.id) ?? [];
+  }
+}
+
+/**
+ * Load specific bookmarks of one user, in the order of `ids`. Ids that don't exist
+ * or belong to another user are dropped (e.g. stale entries from a search index).
+ */
+export async function getBookmarksByIds(
+  db: D1Database,
+  userId: string,
+  ids: string[],
+): Promise<ServiceBookmark[]> {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = await db
+    .prepare(
+      `SELECT b.*, l.description, l.favicon
+       FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id
+       WHERE b.user_id = ? AND b.id IN (${placeholders})`,
+    )
+    .bind(userId, ...ids)
+    .all<BookmarkDbRow>();
+  const byId = new Map((rows.results ?? []).map((r) => [r.id, mapRow(r)]));
+  const bookmarks = ids.flatMap((id) => {
+    const bm = byId.get(id);
+    return bm ? [bm] : [];
+  });
+  await attachTags(db, bookmarks);
+  return bookmarks;
 }
