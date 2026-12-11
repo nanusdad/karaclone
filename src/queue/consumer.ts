@@ -5,6 +5,7 @@ import { runOpenAiCompatible } from "../ai/openai-compatible.js";
 import { isRemoteProvider, loadProviderConnection } from "../ai/providers.js";
 import { normalizeTags, parseTagResult } from "../ai/tag-schema.js";
 import { indexBookmarkQuietly } from "../search/semantic.js";
+import { unwrapWorkersAiText } from "../ai/cloudflare-ai.js";
 
 const LEASE_MS = 20 * 60 * 1000;
 const PROBE_DELAYS = [30, 300, 1800] as const;
@@ -15,36 +16,41 @@ export type QueueHandlerResult = {
 };
 
 // 按用户 LLM 配置打标签/摘要：workers-ai 走 AI binding，其余 provider 走 OpenAI 兼容（见 ai/providers.ts）。
-// 未配置 LLM 或任何失败 → 抛错（调用方标记 failure，不阻塞队列）。
-async function enrichBookmark(
+// 未配置 LLM → 返回 "skipped"；任何失败 → 抛错（调用方标记 failure，不阻塞队列）。
+// replaceAiTags（"Regenerate AI tags" 任务）：新标签生成成功后才在同一事务里移除旧的 AI 标签，
+// 人工标签保留；失去全部书签的旧标签被删除。失败时旧标签原样保留。
+export async function enrichBookmark(
   db: D1Database,
   env: Env | undefined,
   bookmarkId: string,
   fetchImpl?: typeof fetch,
-): Promise<void> {
-  if (!env) return;
+  opts: { replaceAiTags?: boolean } = {},
+): Promise<"tagged" | "skipped"> {
+  if (!env) return "skipped";
   const bm = await db
     .prepare(
       "SELECT b.user_id, b.title, l.description FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id WHERE b.id = ?",
     )
     .bind(bookmarkId)
     .first<{ user_id: string; title: string | null; description: string | null }>();
-  if (!bm) return;
+  if (!bm) return "skipped";
 
   const sel = await db
     .prepare("SELECT chat_provider, chat_model FROM user_llm_selection WHERE user_id = ?")
     .bind(bm.user_id)
     .first<{ chat_provider: string; chat_model: string }>();
-  if (!sel?.chat_model) return; // 未配置 LLM → 跳过
+  if (!sel?.chat_model) return "skipped"; // 未配置 LLM → 跳过
 
   const title = bm.title ?? "";
   const description = bm.description ?? "";
   const systemPrompt =
-    'Return 1-8 concise Chinese bookmark tags and a description or null. Respond with pure JSON: {"tags": [...], "description": ...}';
+    'Return 1-8 concise English bookmark tags and a description or null. Write the tags in English even when the page is in another language. Respond with pure JSON: {"tags": [...], "description": ...}';
 
   let raw: unknown;
   if (sel.chat_provider === "workers-ai") {
-    raw = await env.AI.run(sel.chat_model, {
+    // The binding returns an envelope ({ response } or OpenAI-style { choices }); unwrap it
+    // so the parser sees the model's JSON, as with the OpenAI-compatible providers.
+    raw = unwrapWorkersAiText(await env.AI.run(sel.chat_model, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `${title}\n${description}` },
@@ -61,11 +67,11 @@ async function enrichBookmark(
           additionalProperties: false,
         },
       },
-    });
+    }));
   } else {
-    if (!isRemoteProvider(sel.chat_provider)) return;
+    if (!isRemoteProvider(sel.chat_provider)) return "skipped";
     const loaded = await loadProviderConnection(db, bm.user_id, sel.chat_provider, env.LLM_CONFIG_KEY);
-    if (!loaded.ok) return; // provider 未配置完整 → 跳过
+    if (!loaded.ok) return "skipped"; // provider 未配置完整 → 跳过
     const { baseUrl, apiKey, spec } = loaded.conn;
     raw = await runOpenAiCompatible({
       baseUrl,
@@ -95,19 +101,39 @@ async function enrichBookmark(
   );
   // 第二步：按名查 tag id 并关联 bookmark_tags + 写 summary
   const ops: D1PreparedStatement[] = [];
+  let oldAiTagIds: string[] = [];
+  if (opts.replaceAiTags) {
+    const old = await db
+      .prepare("SELECT tag_id FROM bookmark_tags WHERE bookmark_id = ? AND attached_by = 'ai'")
+      .bind(bookmarkId)
+      .all<{ tag_id: string }>();
+    oldAiTagIds = (old.results ?? []).map((r) => r.tag_id);
+    ops.push(db.prepare("DELETE FROM bookmark_tags WHERE bookmark_id = ? AND attached_by = 'ai'").bind(bookmarkId));
+  }
+  const newTagIds: string[] = [];
   for (const t of tags) {
     const tag = await db
       .prepare("SELECT id FROM tags WHERE user_id = ? AND name = ?")
       .bind(bm.user_id, t)
       .first<{ id: string }>();
     if (tag) {
+      newTagIds.push(tag.id);
       ops.push(
         db.prepare("INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id, attached_by, attached_at) VALUES (?, ?, 'ai', ?)").bind(bookmarkId, tag.id, now),
       );
     }
   }
   ops.push(db.prepare("UPDATE bookmarks SET summary = ?, modified_at = ? WHERE id = ?").bind(parsed.value.description, now, bookmarkId));
+  // Keep tags.num_bookmarks right for every tag this touched.
+  for (const id of new Set([...oldAiTagIds, ...newTagIds])) {
+    ops.push(db.prepare("UPDATE tags SET num_bookmarks = (SELECT COUNT(*) FROM bookmark_tags WHERE tag_id = ?) WHERE id = ?").bind(id, id));
+  }
+  // Old AI tags left with no bookmarks are removed (they were only ever the model's).
+  for (const id of oldAiTagIds) {
+    ops.push(db.prepare("DELETE FROM tags WHERE id = ? AND NOT EXISTS (SELECT 1 FROM bookmark_tags WHERE tag_id = ?)").bind(id, id));
+  }
   await db.batch(ops);
+  return "tagged";
 }
 
 export async function handleEnrichmentBatch(

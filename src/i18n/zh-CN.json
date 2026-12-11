@@ -222,5 +222,10 @@
   "mtn.embed": "构建搜索索引",
   "job.kind.embed": "搜索索引",
   "job.detail.embed": "已索引 {n} 个书签",
-  "server.search.unavailable": "此服务器未配置语义搜索"
+  "server.search.unavailable": "此服务器未配置语义搜索",
+  "mtn.regenerate": "重新生成 AI 标签",
+  "mtn.regenerateConfirm": "用当前对话模型为所有书签重新打标签？AI 添加的标签会被替换，你手动添加的标签会保留。",
+  "job.kind.regenerate": "重新生成 AI 标签",
+  "job.detail.regenerate": "已为 {n} 个书签重新打标签",
+  "server.tags.noModel": "请先在设置中选择对话模型"
 }
