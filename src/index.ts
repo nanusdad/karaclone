@@ -6,6 +6,7 @@ import {
   corsPreflight,
   healthResponse,
   jsonNotFound,
+  previewLocale,
   previewResponse,
   versionResponse,
 } from "./http/routes.js";
@@ -92,7 +93,7 @@ export default {
     // 5. 预览页
     const previewMatch = url.pathname.match(/^\/dashboard\/preview\/([^/]+)$/);
     if (previewMatch) {
-      const res = previewResponse(env.DB, decodeURIComponent(previewMatch[1]!));
+      const res = previewResponse(env.DB, decodeURIComponent(previewMatch[1]!), previewLocale(req));
       return res.then((r) => {
         void captureRouteEvent(req, r, env, ctx);
         return r;
@@ -129,11 +130,13 @@ export default {
   },
 
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-    if (batch.queue === "karaclone-phase0-enrichment-dlq") {
+    // Match on suffix so each wrangler env can use its own queue-name prefix
+    // (karaclone-phase0-*, karaclone-test-*, ...).
+    if (batch.queue.endsWith("-enrichment-dlq")) {
       await handleDlqBatch(env.DB, batch);
       return;
     }
-    if (batch.queue === "karaclone-phase0-import") {
+    if (batch.queue.endsWith("-import")) {
       await handleImportBatch(env.DB, batch, env);
       return;
     }

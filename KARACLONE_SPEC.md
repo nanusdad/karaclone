@@ -1,8 +1,8 @@
 # KaraClone 产品与技术规格
 
 文档状态：已审核修订，可用于生成分阶段实施 Plan；完整实现以 Phase 0 Go 为前置条件  
-规格版本：1.1  
-日期：2026-09-02  
+规格版本：1.2  
+日期：2026-09-02（1.2 修订：2026-12-11，新增 §12.4 面板语义搜索）  
 项目名称：KaraClone  
 上游基线：Karakeep `5a2f009e2f6d266087f2f3f527e6e384cefd6de4`（2026-08-31）  
 目标移动端：Karakeep Mobile 1.11.0  
@@ -81,7 +81,7 @@ KaraClone 不是 Karakeep 完整服务端的移植，也不承诺兼容未来任
 - YouTube 或其他视频下载。
 - 阅读器模式、全文离线阅读和高亮编辑。
 - RSS、Webhook、规则引擎、导入、备份 Worker、公共列表和协作列表。
-- Meilisearch、Vectorize、Embedding 和语义搜索。
+- Meilisearch，以及面向官方客户端的 Vectorize、Embedding 和语义搜索（精简 Web UI 的可选语义搜索见 §12.4，规格 1.2 新增）。
 - 原 Karakeep NextAuth、服务端渲染和原数据库包。
 - KV 业务缓存和 R2 对象存储。
 - 与 Karakeep 搜索排序、抓取结果或 AI 模型行为逐项一致。
@@ -485,7 +485,17 @@ Queue 的 Free 24 小时保留期不可配置。创建 Queue 时不得传 retent
 - tag ID。
 - URL、标题、简介和标签关键词。
 
-语义搜索、拼写纠错、同义词、Meilisearch 排名对等和复杂搜索表达式不在范围内。
+官方客户端的语义搜索、拼写纠错、同义词、Meilisearch 排名对等和复杂搜索表达式不在范围内。精简 Web UI 的可选语义搜索见 §12.4。
+
+### 12.4 面板语义搜索（规格 1.2 新增，可选）
+
+- 范围：仅精简 Web UI（面板）。官方客户端契约不变：`config.clientConfig` 的 `search.semanticSearchEnabled` 保持 `false`，`embeddingStatus` 保持 `null`，不修改任何客户端使用的 procedure。
+- 接口：KaraClone 专有 tRPC router `semanticSearch`（`status`、`query`），不属于 Karakeep 协议。
+- 模型：Workers AI `@cf/baai/bge-m3`（多语言，1024 维）。嵌入文本为标题、简介、摘要、备注、标签和 URL。
+- 存储：向量存于 Cloudflare Vectorize（cosine、1024 维，`userId` 元数据索引用于按用户过滤）。D1 仍为唯一真源：`bookmark_embeddings` 记录已嵌入的书签、模型和文本哈希，索引可随时由 D1 重建；搜索结果以 D1 为准，过滤已删除书签。
+- 写入：书签 enrichment 完成后尽力嵌入，失败不影响保存、标签或 job 状态；维护任务 `embed`（构建搜索索引）按哈希只嵌入新增或变化的书签，每次队列调用最多 100 条并重新入队续跑。删除书签时同步删除向量。
+- 可选：未绑定 `VECTORIZE` 时功能自动关闭，其余行为不变；生产环境需先创建索引和元数据索引再添加绑定。
+- 免费层预算：Vectorize 免费层约 500 万存储维度（1024 维约 4,800 条书签）和每月 3,000 万查询维度；嵌入调用计入 Workers AI 每日 10,000 Neurons 免费额度（bge-m3 约 1,075 Neurons / 百万 token，单条书签约百 token）。超过约 4,800 条书签需付费计划或更小维度的模型。
 
 ## 13. Web UI 规格
 
@@ -949,7 +959,7 @@ Karakeep 上游采用 AGPL-3.0。KaraClone 若复制、修改或链接上游受�
 - 增加多用户、注册、OAuth、邮件和协作。
 - 增加 REST v1 完整兼容。
 - 增加 RSS、Webhook、规则、导入或自动备份。
-- 增加语义搜索、Vectorize 或 Embedding。
+- 将语义搜索、Vectorize 或 Embedding 扩展到官方客户端，或超出 §12.4 的范围。
 - 取消客户端版本锁定。
 - 要求原 Karakeep Web 应用原样运行。
 - 要求保证第三方抓取或 AI 永久免费。
@@ -973,7 +983,7 @@ Karakeep 上游采用 AGPL-3.0。KaraClone 若复制、修改或链接上游受�
 ## 28. 已批准设计摘要
 
 - 要构建什么：一个部署在 Cloudflare 免费层、兼容锁定版本 Karakeep 移动端和浏览器扩展的单用户 URL 书签、AI 标签、基础搜索和精简 Web UI 服务。
-- 不构建什么：资产、离线正文、截图、Browser Run、PDF/OCR/视频、多用户、完整 REST、语义搜索及完整 Karakeep 服务端。
+- 不构建什么：资产、离线正文、截图、Browser Run、PDF/OCR/视频、多用户、完整 REST、官方客户端语义搜索及完整 Karakeep 服务端（面板可选语义搜索见 §12.4）。
 - 方案：Worker + Static Assets + D1 + Queue + Workers AI；直接 metadata 抓取优先，Jina 可选增强，所有外部处理失败都不影响 URL 保存。
 - 关键决策：锁定客户端版本；保持 tRPC/SuperJSON/Bearer wire contract；D1 为唯一真源；Web 只 fork UI；R2/KV/Browser Run 不进入第一版。
 - 已知开工闸门：Workers 单次 CPU、真实客户端 wire contract、默认模型 JSON Mode、Queue 重试/DLQ 和移动端非空详情必须先通过 Phase 0；10,000 条搜索性能必须在发布前实测。Phase 0 通过前，项目不得被标记为完全 Go。

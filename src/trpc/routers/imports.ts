@@ -3,6 +3,8 @@ import { protectedProcedure, router } from "../base.js";
 import { canonicalizeUrl } from "../../url/canonicalize.js";
 import { encryptSecret, decryptSecret } from "../../auth/secret-box.js";
 import { runOpenAiCompatible } from "../../ai/openai-compatible.js";
+import { LocalizedError, readStoredMessage, storeMessage } from "../../i18n/server.js";
+import { isSemanticSearchAvailable } from "../../search/semantic.js";
 import { fetchPageMeta } from "../../bookmarks/page-meta.js";
 
 // 从其他 Karakeep 实例导入书签与标签（后台任务）。
@@ -31,7 +33,7 @@ const zImportJobSchema = z.object({
   id: z.string(),
   sourceUrl: z.string(),
   email: z.string(),
-  kind: z.enum(["import", "fix", "retag", "translate"]),
+  kind: z.enum(["import", "fix", "retag", "translate", "embed"]),
   status: z.enum(["pending", "running", "success", "failed"]),
   total: z.number(),
   imported: z.number(),
@@ -131,23 +133,24 @@ export async function sourceTrpc(
     res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 15000) });
   } catch (err) {
     if (err instanceof Error && err.name === "TimeoutError") {
-      throw new Error("源服务器连接超时，请检查地址与网络");
+      throw new LocalizedError("server.import.sourceTimeout");
     }
-    throw new Error("无法连接源服务器");
+    throw new LocalizedError("server.import.sourceUnreachable");
   }
   if (!res.ok) {
     const bodyText = await res.text().catch(() => "");
-    throw new Error(`源服务器响应异常（HTTP ${res.status}）：${bodyText.slice(0, 200)}`);
+    throw new LocalizedError("server.import.sourceHttpError", { status: res.status, body: bodyText.slice(0, 200) });
   }
   const data = (await res.json()) as Array<{
     error?: { json?: { message?: string }; message?: string };
     result?: { data?: { json?: unknown } };
   }>;
   const item = data[0];
-  if (!item) throw new Error("源服务器响应格式异常");
+  if (!item) throw new LocalizedError("server.import.sourceBadResponse");
   if (item.error) {
-    const msg = item.error.json?.message || item.error.message || "源服务器请求失败";
-    throw new Error(msg);
+    // The source server's own message is passed through as-is (it is not ours to translate).
+    const msg = item.error.json?.message || item.error.message;
+    throw msg ? new Error(msg) : new LocalizedError("server.import.sourceRequestFailed");
   }
   return deserializeSuperjson(item.result?.data);
 }
@@ -168,7 +171,7 @@ export async function exchangeKey(
     "POST",
     null,
   )) as { key?: string };
-  if (!result.key) throw new Error("源服务器登录失败");
+  if (!result.key) throw new LocalizedError("server.import.sourceLoginFailed");
   return result.key;
 }
 
@@ -229,7 +232,7 @@ export async function runImportJob(
   try {
     sourceBookmarks = await fetchAllBookmarks(base, apiKey);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "拉取源书签失败";
+    const msg = storeMessage(err, "server.import.fetchFailed");
     await db
       .prepare("UPDATE import_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?")
       .bind(msg, Date.now(), jobId)
@@ -379,18 +382,18 @@ function mapJobRow(row: {
   error: string | null;
   created_at: number;
   updated_at: number;
-}) {
+}, locale: string) {
   return {
     id: row.id,
     sourceUrl: row.source_url,
     email: row.email,
-    kind: row.kind as "import" | "fix" | "retag" | "translate",
+    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed",
     status: row.status as "pending" | "running" | "success" | "failed",
     total: row.total,
     imported: row.imported,
     skipped: row.skipped,
     failed: row.failed,
-    error: row.error,
+    error: readStoredMessage(row.error, locale),
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
   };
@@ -432,7 +435,7 @@ export const importsRouter = router({
         error: null,
         created_at: now,
         updated_at: now,
-      });
+      }, ctx.locale);
     }),
 
   listImportJobs: protectedProcedure
@@ -456,7 +459,7 @@ export const importsRouter = router({
           created_at: number;
           updated_at: number;
         }>();
-      return (rows.results ?? []).map(mapJobRow);
+      return (rows.results ?? []).map((row) => mapJobRow(row, ctx.locale));
     }),
 
   retryImportJob: protectedProcedure
@@ -498,8 +501,10 @@ export const importsRouter = router({
         userId: row.user_id,
         sourceUrl: row.source_url,
         apiKeyEnc: row.api_key_enc,
+        // Without kind the consumer would run a retried fix/retag/translate/embed job as an import.
+        kind: row.kind,
       });
-      return mapJobRow({ ...row, status: "pending", error: null, updated_at: now });
+      return mapJobRow({ ...row, status: "pending", error: null, updated_at: now }, ctx.locale);
     }),
 
   getImportJob: protectedProcedure
@@ -525,7 +530,7 @@ export const importsRouter = router({
           updated_at: number;
         }>();
       if (!row) throw new Error("IMPORT_JOB_NOT_FOUND");
-      return mapJobRow(row);
+      return mapJobRow(row, ctx.locale);
     }),
 
   fixImportedData: protectedProcedure
@@ -583,15 +588,18 @@ export const importsRouter = router({
         error: null,
         created_at: now,
         updated_at: now,
-      });
+      }, ctx.locale);
     }),
 
   startMaintenanceJob: protectedProcedure
-    .input(z.object({ kind: z.enum(["retag", "translate"]) }))
+    .input(z.object({ kind: z.enum(["retag", "translate", "embed"]) }))
     .output(zImportJobSchema)
     .mutation(async ({ input, ctx }) => {
+      if (input.kind === "embed" && !isSemanticSearchAvailable(ctx.env)) {
+        throw new LocalizedError("server.search.unavailable");
+      }
       // 维护任务不依赖源实例：复用最近一次终态导入任务的占位字段（无则空串）。
-      // retag/translate 在 consumer 中不解密 api_key_enc，空串安全。
+      // retag/translate/embed 在 consumer 中不解密 api_key_enc，空串安全。
       const last = await ctx.env.DB.prepare(
         "SELECT source_url, email, api_key_enc FROM import_jobs WHERE user_id = ? AND kind = 'import' AND status IN ('success', 'failed') ORDER BY created_at DESC LIMIT 1",
       )
@@ -621,6 +629,6 @@ export const importsRouter = router({
         error: null,
         created_at: now,
         updated_at: now,
-      });
+      }, ctx.locale);
     }),
 });

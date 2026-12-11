@@ -2,8 +2,9 @@
 // attempt 4 置 dead 并抛错送 DLQ；普通 job 按用户 LLM 配置打标签/摘要。
 import { parseQueueMessage } from "./contracts.js";
 import { runOpenAiCompatible } from "../ai/openai-compatible.js";
-import { decryptSecret } from "../auth/secret-box.js";
+import { isRemoteProvider, loadProviderConnection } from "../ai/providers.js";
 import { normalizeTags, parseTagResult } from "../ai/tag-schema.js";
+import { indexBookmarkQuietly } from "../search/semantic.js";
 
 const LEASE_MS = 20 * 60 * 1000;
 const PROBE_DELAYS = [30, 300, 1800] as const;
@@ -13,7 +14,7 @@ export type QueueHandlerResult = {
   retryMessages: { options?: { delaySeconds?: number } }[];
 };
 
-// 按用户 LLM 配置打标签/摘要：workers-ai 走 AI binding，openrouter/ollama-cloud 走 OpenAI 兼容。
+// 按用户 LLM 配置打标签/摘要：workers-ai 走 AI binding，其余 provider 走 OpenAI 兼容（见 ai/providers.ts）。
 // 未配置 LLM 或任何失败 → 抛错（调用方标记 failure，不阻塞队列）。
 async function enrichBookmark(
   db: D1Database,
@@ -35,10 +36,6 @@ async function enrichBookmark(
     .bind(bm.user_id)
     .first<{ chat_provider: string; chat_model: string }>();
   if (!sel?.chat_model) return; // 未配置 LLM → 跳过
-  const cfg = await db
-    .prepare("SELECT base_url, api_key_enc FROM user_llm_config WHERE user_id = ? AND provider = ?")
-    .bind(bm.user_id, sel.chat_provider)
-    .first<{ base_url: string | null; api_key_enc: string | null }>();
 
   const title = bm.title ?? "";
   const description = bm.description ?? "";
@@ -66,12 +63,10 @@ async function enrichBookmark(
       },
     });
   } else {
-    if (!cfg?.api_key_enc || !env.LLM_CONFIG_KEY) return;
-    const apiKey = await decryptSecret(cfg.api_key_enc, env.LLM_CONFIG_KEY);
-    const baseUrl =
-      cfg.base_url ?? (sel.chat_provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://ollama.com");
-    // Ollama Cloud 的 OpenAI 兼容端点是 /v1/chat/completions（裸 /chat/completions 404）
-    const endpoint = sel.chat_provider === "ollama-cloud" ? "v1/chat/completions" : "chat/completions";
+    if (!isRemoteProvider(sel.chat_provider)) return;
+    const loaded = await loadProviderConnection(db, bm.user_id, sel.chat_provider, env.LLM_CONFIG_KEY);
+    if (!loaded.ok) return; // provider 未配置完整 → 跳过
+    const { baseUrl, apiKey, spec } = loaded.conn;
     raw = await runOpenAiCompatible({
       baseUrl,
       apiKey,
@@ -80,8 +75,9 @@ async function enrichBookmark(
         { role: "system", content: systemPrompt },
         { role: "user", content: `${title}\n${description}` },
       ],
-      endpoint,
+      endpoint: spec.chatEndpoint,
       fetchImpl,
+      timeoutMs: spec.timeoutMs,
     });
   }
 
@@ -196,6 +192,8 @@ export async function handleEnrichmentBatch(
           .prepare("UPDATE bookmarks SET tagging_status = ? WHERE id = ?")
           .bind(taggingStatus, job.bookmark_id),
       ]);
+      // 语义搜索索引（可选、尽力而为）：在标题/简介/标签就绪后嵌入；失败不影响 job
+      await indexBookmarkQuietly(env, db, job.bookmark_id);
       message.ack();
       continue;
     }

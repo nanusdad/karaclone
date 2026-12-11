@@ -219,6 +219,75 @@ describe("queue consumer 重试与状态迁移", () => {
     expect(tags.results.map((r) => r.name).sort()).toEqual(["ollama", "测试"]);
   });
 
+  async function selectChatModel(provider: string, model: string) {
+    await env.DB.prepare("DELETE FROM user_llm_selection WHERE user_id = ?").bind(ADMIN_USER_ID).run();
+    await env.DB.prepare(
+      "INSERT INTO user_llm_selection (user_id, chat_provider, chat_model, embedding_provider, embedding_model, updated_at) VALUES (?, ?, ?, NULL, NULL, ?)",
+    )
+      .bind(ADMIN_USER_ID, provider, model, Date.now())
+      .run();
+  }
+
+  function fakeTagFetch(capture: { url?: string; auth?: string | null }) {
+    return async (url: string | URL | Request, init?: RequestInit) => {
+      capture.url = String(url);
+      capture.auth = new Headers(init?.headers).get("Authorization");
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tags: ["测试"], description: null }) } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+  }
+
+  it("普通 job + groq（无 base_url → 默认地址）→ 请求 Groq chat/completions", async () => {
+    await seedAdmin();
+    const jobId = "job_groq";
+    const bookmarkId = "bm_groq";
+    await seedProbeJob(jobId, bookmarkId, 0);
+    const encKey = await encryptSecret("gsk_test", "test-key");
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_llm_config (user_id, provider, base_url, api_key_enc, updated_at) VALUES (?, 'groq', NULL, ?, ?)",
+    )
+      .bind(ADMIN_USER_ID, encKey, Date.now())
+      .run();
+    await selectChatModel("groq", "llama-3.1-8b-instant");
+    const capture: { url?: string; auth?: string | null } = {};
+    try {
+      const batch = createMessageBatch("karaclone-phase0-enrichment", [makeMessage(jobId, bookmarkId, 1)]);
+      await handleEnrichmentBatch(env.DB, batch, { ...env, LLM_CONFIG_KEY: "test-key" } as unknown as Env, { fetchImpl: fakeTagFetch(capture) });
+      expect(capture.url).toBe("https://api.groq.com/openai/v1/chat/completions");
+      expect(capture.auth).toBe("Bearer gsk_test");
+      const bm = await env.DB.prepare("SELECT tagging_status FROM bookmarks WHERE id = ?").bind(bookmarkId).first<{ tagging_status: string }>();
+      expect(bm?.tagging_status).toBe("success");
+    } finally {
+      await env.DB.prepare("DELETE FROM user_llm_selection WHERE user_id = ?").bind(ADMIN_USER_ID).run();
+    }
+  });
+
+  it("普通 job + 自托管 ollama（无 key）→ 请求自定义地址且不带 Authorization", async () => {
+    await seedAdmin();
+    const jobId = "job_ollama_self";
+    const bookmarkId = "bm_ollama_self";
+    await seedProbeJob(jobId, bookmarkId, 0);
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_llm_config (user_id, provider, base_url, api_key_enc, updated_at) VALUES (?, 'ollama', 'https://ollama.example.com', NULL, ?)",
+    )
+      .bind(ADMIN_USER_ID, Date.now())
+      .run();
+    await selectChatModel("ollama", "llama3.2:3b");
+    const capture: { url?: string; auth?: string | null } = {};
+    try {
+      const batch = createMessageBatch("karaclone-phase0-enrichment", [makeMessage(jobId, bookmarkId, 1)]);
+      await handleEnrichmentBatch(env.DB, batch, { ...env, LLM_CONFIG_KEY: "test-key" } as unknown as Env, { fetchImpl: fakeTagFetch(capture) });
+      expect(capture.url).toBe("https://ollama.example.com/v1/chat/completions");
+      expect(capture.auth).toBeNull();
+      const bm = await env.DB.prepare("SELECT tagging_status FROM bookmarks WHERE id = ?").bind(bookmarkId).first<{ tagging_status: string }>();
+      expect(bm?.tagging_status).toBe("success");
+    } finally {
+      await env.DB.prepare("DELETE FROM user_llm_selection WHERE user_id = ?").bind(ADMIN_USER_ID).run();
+    }
+  });
+
   it("普通 job + LLM 失败 → tagging failure 但 job success", async () => {
     await seedAdmin();
     const jobId = "job_llm_fail";

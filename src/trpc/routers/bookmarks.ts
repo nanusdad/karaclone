@@ -14,8 +14,9 @@ import {
   type ServiceBookmark,
 } from "../../bookmarks/service.js";
 import { renderReaderHtml } from "../../bookmarks/reader-html.js";
+import { removeFromIndexQuietly } from "../../search/semantic.js";
 
-function toContractBookmark(bm: ServiceBookmark): z.infer<typeof zBookmarkSchema> {
+export function toContractBookmark(bm: ServiceBookmark): z.infer<typeof zBookmarkSchema> {
   return {
     id: bm.id,
     firstCreatedAt: bm.createdAt,
@@ -165,7 +166,7 @@ export const bookmarksRouter = router({
           title: bm.title,
           url: bm.canonicalUrl,
           summary: bm.summary,
-        });
+        }, ctx.locale);
       }
       return contract;
     }),
@@ -182,8 +183,10 @@ export const bookmarksRouter = router({
         ctx.env.DB.prepare("DELETE FROM bookmark_tags WHERE bookmark_id = ?").bind(input.bookmarkId),
         ctx.env.DB.prepare("DELETE FROM bookmark_links WHERE id = ?").bind(input.bookmarkId),
         ctx.env.DB.prepare("DELETE FROM enrichment_jobs WHERE bookmark_id = ?").bind(input.bookmarkId),
+        ctx.env.DB.prepare("DELETE FROM bookmark_embeddings WHERE bookmark_id = ?").bind(input.bookmarkId),
         ctx.env.DB.prepare("DELETE FROM bookmarks WHERE id = ?").bind(input.bookmarkId),
       ]);
+      await removeFromIndexQuietly(ctx.env, [input.bookmarkId]);
       return { success: true };
     }),
 
