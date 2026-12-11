@@ -222,5 +222,10 @@
   "mtn.embed": "Build search index",
   "job.kind.embed": "Search index",
   "job.detail.embed": "Indexed {n} bookmarks",
-  "server.search.unavailable": "Semantic search is not set up on this server"
+  "server.search.unavailable": "Semantic search is not set up on this server",
+  "mtn.regenerate": "Regenerate AI tags",
+  "mtn.regenerateConfirm": "Re-tag every bookmark with your current chat model? AI-added tags are replaced; tags you added yourself are kept.",
+  "job.kind.regenerate": "Regenerate AI tags",
+  "job.detail.regenerate": "Re-tagged {n} bookmarks",
+  "server.tags.noModel": "Choose a chat model in Settings first"
 }

@@ -5,6 +5,7 @@ import { encryptSecret, decryptSecret } from "../../auth/secret-box.js";
 import { runOpenAiCompatible } from "../../ai/openai-compatible.js";
 import { LocalizedError, readStoredMessage, storeMessage } from "../../i18n/server.js";
 import { isSemanticSearchAvailable } from "../../search/semantic.js";
+import { hasChatModel } from "../../queue/regenerate-tags-job.js";
 import { fetchPageMeta } from "../../bookmarks/page-meta.js";
 
 // 从其他 Karakeep 实例导入书签与标签（后台任务）。
@@ -33,7 +34,7 @@ const zImportJobSchema = z.object({
   id: z.string(),
   sourceUrl: z.string(),
   email: z.string(),
-  kind: z.enum(["import", "fix", "retag", "translate", "embed"]),
+  kind: z.enum(["import", "fix", "retag", "translate", "embed", "regenerate"]),
   status: z.enum(["pending", "running", "success", "failed"]),
   total: z.number(),
   imported: z.number(),
@@ -387,7 +388,7 @@ function mapJobRow(row: {
     id: row.id,
     sourceUrl: row.source_url,
     email: row.email,
-    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed",
+    kind: row.kind as "import" | "fix" | "retag" | "translate" | "embed" | "regenerate",
     status: row.status as "pending" | "running" | "success" | "failed",
     total: row.total,
     imported: row.imported,
@@ -592,14 +593,17 @@ export const importsRouter = router({
     }),
 
   startMaintenanceJob: protectedProcedure
-    .input(z.object({ kind: z.enum(["retag", "translate", "embed"]) }))
+    .input(z.object({ kind: z.enum(["retag", "translate", "embed", "regenerate"]) }))
     .output(zImportJobSchema)
     .mutation(async ({ input, ctx }) => {
       if (input.kind === "embed" && !isSemanticSearchAvailable(ctx.env)) {
         throw new LocalizedError("server.search.unavailable");
       }
+      if (input.kind === "regenerate" && !(await hasChatModel(ctx.env.DB, ctx.user.id))) {
+        throw new LocalizedError("server.tags.noModel");
+      }
       // 维护任务不依赖源实例：复用最近一次终态导入任务的占位字段（无则空串）。
-      // retag/translate/embed 在 consumer 中不解密 api_key_enc，空串安全。
+      // retag/translate/embed/regenerate 在 consumer 中不解密 api_key_enc，空串安全。
       const last = await ctx.env.DB.prepare(
         "SELECT source_url, email, api_key_enc FROM import_jobs WHERE user_id = ? AND kind = 'import' AND status IN ('success', 'failed') ORDER BY created_at DESC LIMIT 1",
       )

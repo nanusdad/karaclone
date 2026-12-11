@@ -264,6 +264,41 @@ describe("queue consumer 重试与状态迁移", () => {
     }
   });
 
+  // Workers AI returns an envelope, not the bare JSON: both the OpenAI-style shape the
+  // current models return and the older { response } shape must be unwrapped.
+  for (const [label, envelope] of [
+    ["choices", (json: string) => ({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: json } }] })],
+    ["response", (json: string) => ({ response: JSON.parse(json) })],
+  ] as const) {
+    it(`普通 job + workers-ai（${label} 包装）→ 解包后写入标签，并要求英文标签`, async () => {
+      await seedAdmin();
+      const jobId = `job_wai_${label}`;
+      const bookmarkId = `bm_wai_${label}`;
+      await seedProbeJob(jobId, bookmarkId, 0);
+      await selectChatModel("workers-ai", "@cf/meta/llama-3.1-8b-instruct-fast");
+      let systemPrompt = "";
+      const fakeAi = {
+        run: async (_model: string, input: { messages: { role: string; content: string }[] }) => {
+          systemPrompt = input.messages.find((m) => m.role === "system")?.content ?? "";
+          return envelope(JSON.stringify({ tags: ["Generative AI", "Transformers"], description: "How transformers work" }));
+        },
+      };
+      try {
+        const batch = createMessageBatch("karaclone-phase0-enrichment", [makeMessage(jobId, bookmarkId, 1)]);
+        await handleEnrichmentBatch(env.DB, batch, { ...env, AI: fakeAi, LLM_CONFIG_KEY: "test-key" } as unknown as Env);
+        expect(systemPrompt).toContain("English bookmark tags");
+        const bm = await env.DB.prepare("SELECT tagging_status, summary FROM bookmarks WHERE id = ?").bind(bookmarkId).first<{ tagging_status: string; summary: string | null }>();
+        expect(bm).toEqual({ tagging_status: "success", summary: "How transformers work" });
+        const tags = await env.DB.prepare("SELECT t.name FROM bookmark_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.bookmark_id = ?")
+          .bind(bookmarkId)
+          .all<{ name: string }>();
+        expect(tags.results.map((r) => r.name).sort()).toEqual(["Generative AI", "Transformers"]);
+      } finally {
+        await env.DB.prepare("DELETE FROM user_llm_selection WHERE user_id = ?").bind(ADMIN_USER_ID).run();
+      }
+    });
+  }
+
   it("普通 job + 自托管 ollama（无 key）→ 请求自定义地址且不带 Authorization", async () => {
     await seedAdmin();
     const jobId = "job_ollama_self";
