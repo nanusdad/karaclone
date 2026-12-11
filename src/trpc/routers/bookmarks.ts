@@ -99,6 +99,8 @@ export const bookmarksRouter = router({
         limit: input.limit ?? 20,
         cursor: input.cursor ?? null,
         archived: input.archived ?? false,
+        favourited: input.favourited,
+        tagId: input.tagId,
         sortOrder: input.sortOrder ?? "desc",
       });
       return {

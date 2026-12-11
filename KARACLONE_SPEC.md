@@ -1,8 +1,8 @@
 # KaraClone 产品与技术规格
 
 文档状态：已审核修订，可用于生成分阶段实施 Plan；完整实现以 Phase 0 Go 为前置条件  
-规格版本：1.2  
-日期：2026-09-02（1.2 修订：2026-12-11，新增 §12.4 面板语义搜索）  
+规格版本：1.3  
+日期：2026-09-02（1.2 修订：2026-12-11，新增 §12.4 面板语义搜索；1.3 修订：2026-12-11，新增 §9.6 浏览器书签导入）  
 项目名称：KaraClone  
 上游基线：Karakeep `5a2f009e2f6d266087f2f3f527e6e384cefd6de4`（2026-08-31）  
 目标移动端：Karakeep Mobile 1.11.0  
@@ -80,7 +80,7 @@ KaraClone 不是 Karakeep 完整服务端的移植，也不承诺兼容未来任
 - PDF 解析、PDF 转图和 OCR。
 - YouTube 或其他视频下载。
 - 阅读器模式、全文离线阅读和高亮编辑。
-- RSS、Webhook、规则引擎、导入、备份 Worker、公共列表和协作列表。
+- RSS、Webhook、规则引擎、备份 Worker、公共列表和协作列表；§9.6 浏览器书签文件导入之外的导入。
 - Meilisearch，以及面向官方客户端的 Vectorize、Embedding 和语义搜索（精简 Web UI 的可选语义搜索见 §12.4，规格 1.2 新增）。
 - 原 Karakeep NextAuth、服务端渲染和原数据库包。
 - KV 业务缓存和 R2 对象存储。
@@ -342,6 +342,14 @@ D1 必须对 `(user_id, canonical_url)` 建立唯一约束。
 - URL 改动成功后必须将 `crawlStatus`、`taggingStatus` 设为 pending 并创建新 enrichment job。
 - 删除必须级联删除 link、人工/AI 标签关联、搜索文档、阅读进度和任务记录。
 - 删除不得删除仍被其他书签使用的 tag。
+
+### 9.6 浏览器书签导入（规格 1.3 新增，仅面板）
+
+- 范围：精简 Web UI 导入浏览器导出的书签文件（Netscape 书签格式，Chrome、Edge、Firefox、Safari 通用）。KaraClone 专有 procedure：`imports.createBrowserImport`、`addBrowserImportItems`、`startBrowserImport`、`deleteImportJob`，不属于 Karakeep 协议。
+- 解析在浏览器内完成：大文件在 Worker 内解析可能超过免费层每次 10 ms CPU。面板按每块 200 条上传到 D1 暂存表 `import_items`，单次导入最多 5,000 条（Vectorize 免费层约 4,800 条向量）。
+- 映射：只接受 http(s) 链接；标题取自文件；`ADD_DATE` 作为 `created_at`；文件夹名作为 `human` 标签（浏览器根文件夹不生成标签，嵌套文件夹每层一个标签）。URL 规范化与去重同 §9.4；已存在的书签计为“跳过”，但会附加文件夹标签。
+- 处理：队列任务（`import_jobs.kind = 'browser'`）每次处理 5 条：写入书签 → 抓取元数据 → 用户所选对话模型打标签（未选择模型则不打标签）→ 语义索引；每批之后延迟 15 秒重新入队（约每分钟 20 次 LLM 调用，每 5 条书签 1 条队列消息，控制在 Queues 免费层每日 10,000 次操作内）。模型限流（429、Workers AI 容量或每日额度）时暂停并按 60 秒起倍增、最长 1 小时的延迟重试，不丢失进度。`import_items.status` 是逐条断点；完成后删除暂存行。
+- 失败语义：无效 URL 计为失败；元数据或标签失败不阻止书签导入（`crawl_status`/`tagging_status` 记为 failure）。
 
 ## 10. 元数据抓取规格
 
@@ -959,7 +967,7 @@ Karakeep 上游采用 AGPL-3.0。KaraClone 若复制、修改或链接上游受�
 - 增加截图、Browser Run、OCR 或离线正文。
 - 增加多用户、注册、OAuth、邮件和协作。
 - 增加 REST v1 完整兼容。
-- 增加 RSS、Webhook、规则、导入或自动备份。
+- 增加 RSS、Webhook、规则、自动备份，或 §9.6 之外的导入来源。
 - 将语义搜索、Vectorize 或 Embedding 扩展到官方客户端，或超出 §12.4 的范围。
 - 取消客户端版本锁定。
 - 要求原 Karakeep Web 应用原样运行。
