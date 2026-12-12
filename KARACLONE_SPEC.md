@@ -497,7 +497,7 @@ Queue 的 Free 24 小时保留期不可配置。创建 Queue 时不得传 retent
 
 必须支持：
 
-- archived。
+- archived（省略时不过滤，同上游：归档与未归档都返回；移动端首页显式传 `false`，标签页在 `archiveDisplayBehaviour = "show"` 时省略）。
 - favourited。
 - tag ID。
 - URL、标题、简介和标签关键词。
