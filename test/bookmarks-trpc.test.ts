@@ -269,6 +269,12 @@ describe("getBookmarks 筛选（AT-302）", () => {
     }
     const mine = (r: { bookmarks: { id: string }[] }) => r.bookmarks.map((b) => b.id).filter((id) => ids.includes(id));
     try {
+      // archived omitted → archived bookmarks included (upstream); false/true filter
+      await env.DB.prepare("UPDATE bookmarks SET archived = 1 WHERE id = 'bm_filter_0'").run();
+      expect(mine(await c.bookmarks.getBookmarks({ tagId: "tag_filter", limit: 50 }))).toEqual(["bm_filter_3", "bm_filter_1", "bm_filter_0"]);
+      expect(mine(await c.bookmarks.getBookmarks({ tagId: "tag_filter", archived: false, limit: 50 }))).toEqual(["bm_filter_3", "bm_filter_1"]);
+      expect(mine(await c.bookmarks.getBookmarks({ tagId: "tag_filter", archived: true, limit: 50 }))).toEqual(["bm_filter_0"]);
+      await env.DB.prepare("UPDATE bookmarks SET archived = 0 WHERE id = 'bm_filter_0'").run();
       expect(mine(await c.bookmarks.getBookmarks({ favourited: true, limit: 50 }))).toEqual(["bm_filter_3", "bm_filter_1"]);
       expect(mine(await c.bookmarks.getBookmarks({ favourited: false, limit: 50 }))).toEqual(["bm_filter_2", "bm_filter_0"]);
       expect(mine(await c.bookmarks.getBookmarks({ tagId: "tag_filter", limit: 50 }))).toEqual(["bm_filter_3", "bm_filter_1", "bm_filter_0"]);

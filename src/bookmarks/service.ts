@@ -44,7 +44,8 @@ export interface Cursor {
 export interface ListOptions {
   limit: number;
   cursor: Cursor | null;
-  archived: boolean;
+  /** true/false filters; undefined → both (upstream: no archived filter) */
+  archived?: boolean;
   /** true/false filters; undefined → both */
   favourited?: boolean;
   /** Only bookmarks carrying this tag (any attachment type). */
@@ -169,15 +170,18 @@ export async function getBookmarks(
   opts: ListOptions,
 ): Promise<ListResult> {
   const { limit, cursor, archived, sortOrder } = opts;
-  const archivedInt = archived ? 1 : 0;
   const asc = sortOrder === "asc";
   const cmp = asc ? ">" : "<";
   const order = asc ? "ASC" : "DESC";
 
   const select = `SELECT b.*, l.description, l.favicon, l.image_url
     FROM bookmarks b LEFT JOIN bookmark_links l ON l.id = b.id`;
-  const where = ["b.user_id = ?", "b.archived = ?"];
-  const params: unknown[] = [userId, archivedInt];
+  const where = ["b.user_id = ?"];
+  const params: unknown[] = [userId];
+  if (archived !== undefined) {
+    where.push("b.archived = ?");
+    params.push(archived ? 1 : 0);
+  }
   if (opts.favourited !== undefined) {
     where.push("b.favourited = ?");
     params.push(opts.favourited ? 1 : 0);

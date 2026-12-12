@@ -103,7 +103,9 @@ export const bookmarksRouter = router({
       const result = await serviceList(ctx.env.DB, ctx.user.id, {
         limit: input.limit ?? 20,
         cursor: input.cursor ?? null,
-        archived: input.archived ?? false,
+        // Omitted → archived and unarchived (upstream). The app's home sends false; its tag
+        // screen omits it when archiveDisplayBehaviour is "show".
+        archived: input.archived,
         favourited: input.favourited,
         tagId: input.tagId,
         sortOrder: input.sortOrder ?? "desc",

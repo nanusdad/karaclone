@@ -965,6 +965,8 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   }
   // The user's time zone (users.settings.timezone); null until loaded → the device's zone.
   var userTz = null;
+  // users.settings.archiveDisplayBehaviour ("show" | "hide").
+  var archiveBehaviour = "show";
   function deviceTz() {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { return "UTC"; }
   }
@@ -1156,6 +1158,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     var q = { limit: 20, includeContent: false, sortOrder: state.sortOrder };
     if (state.filter === "fav") q.favourited = true;
     if (state.filter === "archived") q.archived = true;
+    // Like the app: the main list hides archived; a tag's list shows them unless the
+    // user's archiveDisplayBehaviour is "hide".
+    else if (!state.tagId || archiveBehaviour === "hide") q.archived = false;
     if (state.tagId) q.tagId = state.tagId;
     if (state.cursor) q.cursor = state.cursor;
     return q;
@@ -1791,7 +1796,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       var timer = setInterval(async function () {
         attempts++;
         try {
-          var data = await trpc("bookmarks.getBookmarks", { limit: 20, includeContent: false }, "GET");
+          var data = await trpc("bookmarks.getBookmarks", { limit: 20, includeContent: false, archived: false }, "GET");
           var pending = (data.bookmarks || []).some(function (b) { return b.taggingStatus === "pending"; });
           if (!pending || attempts >= 20) {
             clearInterval(timer);
@@ -2350,6 +2355,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       try {
         var s = await trpc("users.settings", {}, "GET");
         userTz = s.timezone || null;
+        archiveBehaviour = s.archiveDisplayBehaviour || "show";
         fillTzSelect(s.timezone || deviceTz());
         document.getElementById("acc-click").textContent = niceValue("bookmarkClickAction", s.bookmarkClickAction);
         document.getElementById("acc-archive").textContent = niceValue("archiveDisplayBehaviour", s.archiveDisplayBehaviour);
